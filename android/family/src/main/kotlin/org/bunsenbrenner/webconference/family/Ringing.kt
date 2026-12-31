@@ -1,0 +1,276 @@
+package org.bunsenbrenner.webconference.family
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.webkit.CookieManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.content.ContextCompat
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
+import org.json.JSONObject
+
+/** A call this device is ringing for. [channel] is null if only the web page reported it. */
+data class RingingCall(val id: String, val channel: String?, val name: String, val until: Long) {
+    val remaining get() = until - SystemClock.elapsedRealtime()
+
+    fun into(intent: Intent): Intent =
+        intent.putExtra("id", id).putExtra("channel", channel).putExtra("name", name).putExtra("until", until)
+
+    companion object {
+        const val FROM_PAGE = "page"
+
+        fun from(intent: Intent): RingingCall? {
+            val id = intent.getStringExtra("id") ?: return null
+            return RingingCall(
+                id, intent.getStringExtra("channel"), intent.getStringExtra("name").orEmpty(), intent.getLongExtra("until", 0),
+            )
+        }
+    }
+}
+
+/** The open web page, as far as ringing is concerned. Implemented by [MainActivity]. */
+interface CallPage {
+    fun send(message: JSONObject)
+    fun click(buttonId: String)
+    fun showOverLockScreen()
+}
+
+/**
+ * Decides whether, where and how long this device rings. A call can arrive twice: as a push and as the web page's own
+ * ringing card. The page rings itself while it is on screen; in every other case the call notification does, which
+ * the system turns into [IncomingCallActivity] on a locked device. Main thread only.
+ */
+object Ringing {
+    private const val CHANNEL = "incoming_calls_ring"
+    private const val NOTIFICATION = 1
+    private const val PAGE_HEAD_START_MS = 4_000L
+    private const val PAGE_CARD_MS = 45_000L // INCOMING_CARD_TIMEOUT_MS in the web client's dialer.js
+    private const val ANSWER_VALID_MS = 60_000L
+    private const val REMEMBERED_CALLS = 20
+
+    var page: CallPage? = null
+    var inCall = false
+    /** Closes the call screen when the ringing stops. */
+    var onOver: (() -> Unit)? = null
+
+    private val main = Handler(Looper.getMainLooper())
+    private val over = ArrayDeque<String>()
+    private var shown: RingingCall? = null
+    private var player: MediaPlayer? = null
+    private var pageVisible = false
+    private var pageRinging = false
+    private var answer: RingingCall? = null
+    private var answerUntil = 0L
+
+    /** The call the user just answered and the page has not joined yet. */
+    val answered get() = answer?.takeIf { SystemClock.elapsedRealtime() < answerUntil }
+
+    fun push(context: Context, call: RingingCall, pageHadItsChance: Boolean = false) {
+        if (call.id in over || call.remaining <= 0 || answered?.channel == call.channel) return
+        // Harmless if this is a late push for the very call we are in: the bridge ignores declines after the answer.
+        if (inCall) { decline(call); return }
+        if (pageVisible) {
+            if (pageRinging) return
+            if (!pageHadItsChance) {
+                main.postDelayed({ push(context, call, true) }, PAGE_HEAD_START_MS)
+                return
+            }
+        }
+        show(context, call)
+    }
+
+    fun pushOver(context: Context, callId: String) {
+        remember(callId)
+        if (shown?.id == callId) hide(context)
+    }
+
+    fun pageRings(context: Context, name: String) {
+        if (answered != null) return // the page is about to accept it by itself
+        pageRinging = true
+        if (pageVisible) {
+            hide(context)
+            ringInApp(context)
+        } else if (shown == null) {
+            show(context, RingingCall(RingingCall.FROM_PAGE, null, name, SystemClock.elapsedRealtime() + PAGE_CARD_MS))
+        }
+    }
+
+    /** The page's card closed: answered, declined, cancelled or timed out. */
+    fun pageStopped(context: Context) {
+        if (!pageRinging) return
+        pageRinging = false
+        hide(context)
+    }
+
+    /** The page is (re)loading. That says nothing about a call that only a push has announced so far. */
+    fun pageLeft(context: Context) {
+        pageRinging = false
+        silence()
+        if (shown?.id == RingingCall.FROM_PAGE) hide(context)
+    }
+
+    fun pageVisible(context: Context, visible: Boolean) {
+        pageVisible = visible
+        if (visible && pageRinging) { hide(context); ringInApp(context) }
+    }
+
+    fun accept(context: Context, call: RingingCall) {
+        remember(call.id)
+        page?.showOverLockScreen()
+        if (call.id == RingingCall.FROM_PAGE) page?.click("btn-accept")
+        else {
+            answer = call
+            answerUntil = SystemClock.elapsedRealtime() + ANSWER_VALID_MS
+            sendAnswer()
+        }
+        context.startActivity(
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+        hide(context)
+    }
+
+    /** Also when the page says hello: it may have loaded, or signed in again, only after the user answered. */
+    fun sendAnswer() {
+        answered?.let { page?.send(JSONObject().put("type", "accept").put("channel", it.channel)) }
+    }
+
+    fun answerDone() { answer = null }
+
+    fun reject(context: Context, call: RingingCall, done: () -> Unit = {}) {
+        remember(call.id)
+        hide(context)
+        if (call.id == RingingCall.FROM_PAGE) { page?.click("btn-decline"); done(); return }
+        page?.send(JSONObject().put("type", "dismiss").put("channel", call.channel))
+        decline(call, done)
+    }
+
+    /** Tells the caller right away. With an expired login this fails and the caller rings until the call times out. */
+    fun decline(call: RingingCall, done: () -> Unit = {}) {
+        val cookie = CookieManager.getInstance().getCookie(Origins.START_URL)
+        thread {
+            runCatching {
+                val http = URL("${Origins.APP_ORIGIN}/api/decline").openConnection() as HttpURLConnection
+                http.instanceFollowRedirects = false
+                http.connectTimeout = 4_000
+                http.readTimeout = 4_000
+                http.doOutput = true
+                http.setRequestProperty("Content-Type", "application/json")
+                http.setRequestProperty("Cookie", cookie.orEmpty())
+                http.outputStream.use { it.write(JSONObject().put("channel", call.channel).toString().toByteArray()) }
+                http.responseCode
+                http.disconnect()
+            }
+            done()
+        }
+    }
+
+    private fun remember(callId: String) {
+        if (callId == RingingCall.FROM_PAGE) return
+        over.addLast(callId)
+        if (over.size > REMEMBERED_CALLS) over.removeAt(0)
+    }
+
+    private fun hide(context: Context) {
+        shown = null
+        silence()
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION)
+        onOver?.invoke()
+    }
+
+    private fun silence() {
+        player?.run { runCatching { stop() }; release() }
+        player = null
+    }
+
+    private fun show(context: Context, call: RingingCall) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        shown = call
+        createChannel(context)
+        val screen = Intent(context, IncomingCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = activity(context, 0, call.into(Intent(screen)))
+        val accept = activity(context, 1, call.into(Intent(screen)).putExtra(IncomingCallActivity.ACCEPT, true))
+        val decline = PendingIntent.getBroadcast(
+            context, 2, call.into(Intent(context, DeclineReceiver::class.java)),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val caller = Person.Builder().setName(call.name).setImportant(true).build()
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_call)
+            .setContentTitle(call.name)
+            .setContentText(context.getString(R.string.incoming_title))
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, accept))
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(open)
+            .setFullScreenIntent(open, true)
+            .setOngoing(true)
+            .setTimeoutAfter(call.remaining)
+            .build()
+        // The system repeats the ringtone until the notification goes away, even if this process is frozen or killed.
+        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        NotificationManagerCompat.from(context).notify(NOTIFICATION, notification)
+        main.postDelayed({ if (shown?.id == call.id && call.remaining <= 0) hide(context) }, call.remaining + 100)
+    }
+
+    private fun activity(context: Context, code: Int, intent: Intent) = PendingIntent.getActivity(
+        context, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private val ringtoneUse = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+
+    private fun createChannel(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.deleteNotificationChannel("incoming_calls") // silent channel of version 0.1.0
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.channel_calls), NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), ringtoneUse)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 1000, 1000)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            },
+        )
+    }
+
+    private fun ringInApp(context: Context) {
+        if (player != null) return
+        player = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(ringtoneUse)
+                setDataSource(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+                isLooping = true
+                prepare()
+                start()
+            }
+        }.getOrNull()
+    }
+}
+
+/** The "decline" button of the call notification. */
+class DeclineReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val call = RingingCall.from(intent) ?: return
+        val pending = goAsync()
+        Ringing.reject(context.applicationContext, call) { pending.finish() }
+    }
+}

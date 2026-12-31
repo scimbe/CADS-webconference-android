@@ -1,0 +1,47 @@
+package org.bunsenbrenner.webconference.family
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CallPushTest {
+    // Encrypted with Node's crypto exactly as bridge/push.js does it: key 32 x 0x07, IV 12 x 0x09.
+    private val key = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+    private val blob = "CQkJCQkJCQkJCQkJXKfw7c6V41uCAapUisiP/bfRD599itX6Tccii+RWLViwjYatjDdGMkWRxnUnV4C3Hzf993H3zS0GDGL0NXUZ7Q8c623qRY/Au4OqF9yK55Z+iqh1yGSn3h7cNeU85G4BYBK38Ko+6GpBorUkSoE+eMYsN1rw9KOJF7eniyB2LJOu+3AGVdeYlVY2J5BFjQHDZVojhAzZ"
+
+    @Test fun readsWhatTheBridgeEncrypted() {
+        assertEquals(CallPush.Incoming("id-1", "c".repeat(64), "mama@example.com"), CallPush.decode(blob, key))
+    }
+
+    @Test fun ignoresForeignAndDamagedPushes() {
+        assertNull(CallPush.decode(blob, "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg="))
+        assertNull(CallPush.decode("A" + blob.drop(1), key))
+        assertNull(CallPush.decode("CQkJ", key))
+        assertNull(CallPush.decode("not base64!", key))
+        assertNull(CallPush.decode(null, key))
+    }
+
+    @Test fun neverRingsForACallThatIsGone() {
+        assertEquals(40_000, CallPush.ringMillis(500))
+        assertEquals(20_000, CallPush.ringMillis(30_000))
+        assertEquals(0, CallPush.ringMillis(55_000))
+        assertEquals("a wrong clock must not silence calls", 40_000, CallPush.ringMillis(-90_000))
+        assertEquals(40_000, CallPush.ringMillis(3_600_000))
+    }
+
+    @Test fun ringsOnlyForPeopleTheUserAllows() {
+        val rules = """{"contacts":[{"email":"Mama@example.com","name":"Mama"},{"email":"opa@example.com","name":""}],
+            "blocked":["eve@example.com"],"onlyContacts":%s}"""
+        val open = CallRules(rules.format("false"))
+        assertTrue(open.mayRing("stranger@example.com"))
+        assertFalse(open.mayRing("EVE@example.com"))
+        val strict = CallRules(rules.format("true"))
+        assertTrue(strict.mayRing("mama@example.com"))
+        assertFalse(strict.mayRing("stranger@example.com"))
+        assertEquals("Mama", strict.nameOf("mama@example.com"))
+        assertEquals("opa@example.com", strict.nameOf("opa@example.com"))
+        assertTrue("nothing stored yet", CallRules(null).mayRing("mama@example.com"))
+    }
+}

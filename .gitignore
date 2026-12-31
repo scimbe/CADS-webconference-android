@@ -10,6 +10,7 @@
 /android/.gradle/
 /android/build/
 /android/app/build/
+/android/family/build/
 /android/local.properties
 # rust-core/build/ specifically -- missed initially, caught the hard way: `git add -A`
 # staged the *entire* generated Gradle build output (compiled .class files, the .aar,
@@ -27,3 +28,6 @@
 
 # OS
 .DS_Store
+
+# Firebase client config: contains the project API key, kept local.
+/android/family/google-services.json

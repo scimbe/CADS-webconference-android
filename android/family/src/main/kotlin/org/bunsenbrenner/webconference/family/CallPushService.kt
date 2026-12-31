@@ -1,0 +1,40 @@
+package org.bunsenbrenner.webconference.family
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Receives the bridge's wake-ups, also while the app is closed. A changed device token needs no handling here: the
+ * web page registers the current one on every load.
+ */
+class CallPushService : FirebaseMessagingService() {
+    override fun onMessageReceived(message: RemoteMessage) {
+        val store = FamilyStore(this)
+        val push = CallPush.decode(message.data["e"], store.pushKey) ?: return
+        // The process may be frozen as soon as this method returns, so wait until the main thread is done.
+        val done = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            try {
+                when (push) {
+                    is CallPush.Over -> Ringing.pushOver(applicationContext, push.callId)
+                    is CallPush.Incoming -> ring(push, store.rules, System.currentTimeMillis() - message.sentTime)
+                }
+            } finally {
+                done.countDown()
+            }
+        }
+        done.await(8, TimeUnit.SECONDS)
+    }
+
+    private fun ring(push: CallPush.Incoming, rules: CallRules, ageMs: Long) {
+        val call = RingingCall(
+            push.callId, push.channel, rules.nameOf(push.from), SystemClock.elapsedRealtime() + CallPush.ringMillis(ageMs),
+        )
+        if (rules.mayRing(push.from)) Ringing.push(applicationContext, call) else Ringing.decline(call)
+    }
+}

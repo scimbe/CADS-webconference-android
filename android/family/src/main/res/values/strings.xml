@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Familienruf</string>
+    <string name="channel_calls">Eingehende Anrufe</string>
+    <string name="incoming_title">Videoanruf</string>
+    <string name="accept">Annehmen</string>
+    <string name="decline">Ablehnen</string>
+    <string name="connecting">Verbinde …</string>
+    <string name="call_screen_why">Damit Anrufe auch bei gesperrtem Gerät groß angezeigt werden, bitte im nächsten Fenster „Vollbildbenachrichtigungen“ erlauben.</string>
+    <string name="call_screen_open">Einstellungen öffnen</string>
+    <string name="not_now">Nicht jetzt</string>
+    <string name="no_browser">Zum Anmelden wird ein Browser gebraucht.</string>
+    <string name="sign_in_failed">Das Anmelden hat nicht geklappt. Bitte noch einmal versuchen.</string>
+    <string name="offline">Keine Verbindung. Bitte WLAN prüfen.</string>
+    <string name="retry">Nochmal versuchen</string>
+</resources>
