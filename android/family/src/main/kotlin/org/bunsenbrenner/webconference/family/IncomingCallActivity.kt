@@ -2,13 +2,18 @@ package org.bunsenbrenner.webconference.family
 
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -48,7 +53,8 @@ class IncomingCallActivity : AppCompatActivity() {
         Ringing.onOver = close
         timer.removeCallbacksAndMessages(null)
         timer.postDelayed(close, call.remaining)
-        setContentView(layout(call))
+        val rules = FamilyStore(this).rules
+        setContentView(if (rules.kid) kidLayout(call, rules.photoOf(call.from)) else layout(call))
     }
 
     private fun accept(call: RingingCall) {
@@ -70,6 +76,42 @@ class IncomingCallActivity : AppCompatActivity() {
         })
     }
 
+    /** Same look as the web client's kids' mode (kid.css): the person's picture and two round buttons, nothing to read. */
+    private fun kidLayout(call: RingingCall, photo: ByteArray?) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setBackgroundColor(KID_BACKGROUND)
+        val side = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        val picture = photo?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        val portrait = if (picture != null) ImageView(context).apply { setImageBitmap(picture); scaleType = ImageView.ScaleType.CENTER_CROP }
+        else TextView(context).apply {
+            text = call.name.take(1).uppercase(); gravity = Gravity.CENTER; setTextColor(KID_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, side * 0.18f)
+        }
+        portrait.background = circle(0xFFF5CF7A.toInt())
+        portrait.clipToOutline = true
+        addView(portrait, LinearLayout.LayoutParams((side * 0.38f).toInt(), (side * 0.38f).toInt()))
+        addView(text(call.name, 40f).apply { setTextColor(KID_TEXT); setTypeface(typeface, Typeface.BOLD) })
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, 0)
+            val size = LinearLayout.LayoutParams((side * 0.24f).toInt(), (side * 0.24f).toInt()).apply { setMargins(side / 14, 0, side / 14, 0) }
+            addView(round("✖", R.string.decline, 0xFFC8322B.toInt(), side) { Ringing.reject(applicationContext, call); close() }, size)
+            addView(round("📞", R.string.accept, 0xFF2A9D5C.toInt(), side) { accept(call) }, size)
+        })
+    }
+
+    private fun round(icon: String, label: Int, color: Int, side: Int, action: () -> Unit) = TextView(this).apply {
+        text = icon; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, side * 0.11f)
+        contentDescription = getString(label)
+        background = circle(color)
+        isFocusable = true
+        setOnClickListener { isEnabled = false; action() }
+    }
+
+    private fun circle(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+
     private fun text(value: String, size: Float) = TextView(this).apply {
         text = value; textSize = size; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
         setPadding(dp(24), dp(8), dp(24), dp(8))
@@ -85,5 +127,9 @@ class IncomingCallActivity : AppCompatActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    companion object { const val ACCEPT = "accept" }
+    companion object {
+        const val ACCEPT = "accept"
+        private const val KID_BACKGROUND = 0xFFFFE9B8.toInt()
+        private const val KID_TEXT = 0xFF3B2314.toInt()
+    }
 }

@@ -1,5 +1,6 @@
 package org.bunsenbrenner.webconference.family
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,5 +44,15 @@ class CallPushTest {
         assertEquals("Mama", strict.nameOf("mama@example.com"))
         assertEquals("opa@example.com", strict.nameOf("opa@example.com"))
         assertTrue("nothing stored yet", CallRules(null).mayRing("mama@example.com"))
+    }
+
+    @Test fun knowsKidsModeAndPhotos() {
+        val rules = CallRules("""{"contacts":[{"email":"Oma@example.com","name":"Oma","photo":"data:image/jpeg;base64,AQID"},
+            {"email":"opa@example.com","name":"Opa","photo":"data:image/jpeg;base64,%%"}],"onlyContacts":true,"kid":true}""")
+        assertTrue(rules.kid)
+        assertArrayEquals(byteArrayOf(1, 2, 3), rules.photoOf("oma@example.com"))
+        assertNull(rules.photoOf("opa@example.com"))
+        assertNull(rules.photoOf("mama@example.com"))
+        assertFalse(CallRules(null).kid)
     }
 }

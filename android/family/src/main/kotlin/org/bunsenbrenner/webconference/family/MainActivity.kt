@@ -3,6 +3,7 @@ package org.bunsenbrenner.webconference.family
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
@@ -42,6 +43,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import java.io.File
 import org.json.JSONObject
 
 /** Shows the web client in a WebView and adds what a browser tab lacks: ringing, a kept login. */
@@ -54,6 +56,13 @@ class MainActivity : AppCompatActivity(), CallPage {
     private val giveUpConnecting = Runnable { stopConnecting() }
     private var toPage: JavaScriptReplyProxy? = null
     private var pageHasLayers = false
+    /** What the tablet's home page asked for and the web page has not taken over yet. */
+    private var wanted: JSONObject? = null
+    private val giveUpWanted = Runnable { if (wanted != null) leaveForHome("unanswered") }
+    /** Kids' mode: something else was on the screen before and comes back when this is over. */
+    private var returnHome = false
+    private var update: File? = null
+    private var visible = false
     private var loadFailed = false
     private var pendingMedia: PermissionRequest? = null
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
@@ -91,6 +100,7 @@ class MainActivity : AppCompatActivity(), CallPage {
             // The page closes its topmost chat, menu or dialog itself (navigation.js there). Never walk back through
             // history: that could reopen a finished call or a used login page.
             override fun handleOnBackPressed() {
+                if (Ringing.inCall && store.rules.kid) return // a stray gesture must not hide a running call from a child
                 val covered = offline.visibility == LinearLayout.VISIBLE || connecting.visibility == TextView.VISIBLE
                 if (pageHasLayers && toPage != null && !covered) send(JSONObject().put("type", "back"))
                 else moveTaskToBack(true)
@@ -99,27 +109,101 @@ class MainActivity : AppCompatActivity(), CallPage {
         Ringing.page = this
         if (Ringing.answered != null) startConnecting() else askForPermissions()
         web.loadUrl(Origins.START_URL)
-        finishSignIn(intent)
+        if (savedInstanceState == null) arrivedBy(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        finishSignIn(intent)
+        arrivedBy(intent)
         if (Ringing.answered != null) startConnecting()
     }
 
-    override fun onStart() { super.onStart(); Ringing.pageVisible(this, true) }
+    private fun arrivedBy(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return // an old wish, not a new one
+        finishSignIn(intent)
+        when (intent.action) {
+            KidTablet.CALL, KidTablet.MIRROR -> openForKid(intent)
+            Intent.ACTION_MAIN -> returnHome = false
+            null -> if (intent.getBooleanExtra(Ringing.FROM_ELSEWHERE, false)) returnHome = store.rules.kid
+        }
+    }
+
+    private fun openForKid(intent: Intent) {
+        if (!store.rules.kid || Ringing.inCall || Ringing.answered != null || Ringing.rings) return
+        val message = JSONObject().put("type", "open")
+        if (intent.action == KidTablet.MIRROR) message.put("what", "mirror")
+        else message.put("what", "call").put("contact", intent.getStringExtra(KidTablet.CONTACT).orEmpty())
+        returnHome = true
+        wanted = message
+        connecting.visibility = TextView.VISIBLE
+        timer.removeCallbacks(giveUpWanted)
+        timer.postDelayed(giveUpWanted, OPEN_TIMEOUT_MS)
+        if (loadFailed) web.reload() else sendWanted()
+    }
+
+    /** Also when the page says hello, see [Ringing.sendAnswer]. */
+    private fun sendWanted() { wanted?.let(::send) }
+
+    private fun wantedDone() {
+        wanted = null
+        timer.removeCallbacks(giveUpWanted)
+        if (Ringing.answered == null) connecting.visibility = TextView.GONE
+    }
+
+    private fun leaveForHome(result: String?) {
+        wantedDone()
+        KidTablet.page = "idle"
+        KidTablet.changed(this, result)
+        if (!returnHome) return
+        returnHome = false
+        overLockScreen(false)
+        moveTaskToBack(true)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        Ringing.pageVisible(this, true)
+        Updates.look(this) { found, file -> update = file; offerUpdate(found) }
+    }
+
+    private val idle get() = !Ringing.inCall && !Ringing.rings && Ringing.answered == null && wanted == null && KidTablet.page == "idle"
+
+    /** Grown-ups are asked. In kids' mode it waits until nobody is looking, see [onStop]. */
+    private fun offerUpdate(found: Update) {
+        if (store.rules.kid) { if (!visible) installUnseen(); return }
+        if (!visible || !idle || isFinishing) return
+        AlertDialog.Builder(this)
+            .setMessage(getString(R.string.update_ready, found.versionName))
+            .setPositiveButton(R.string.update_now) { _, _ ->
+                val file = update ?: return@setPositiveButton
+                Updates.askUser = { question -> if (visible) startActivity(question) }
+                Updates.install(this, file)
+            }
+            .setNegativeButton(R.string.not_now, null)
+            .show()
+    }
+
+    private fun installUnseen() {
+        val file = update ?: return
+        if (!store.rules.kid || !idle) return
+        update = null
+        Updates.install(this, file)
+    }
 
     override fun onStop() {
         super.onStop()
+        visible = false
         Ringing.pageVisible(this, false)
+        if (!Ringing.inCall) send(JSONObject().put("type", "background")) // the mirror's camera goes off
+        timer.postDelayed({ if (!visible) installUnseen() }, INSTALL_DELAY_MS)
         CookieManager.getInstance().flush() // keep the login if the system kills the app
     }
 
     override fun onDestroy() {
         timer.removeCallbacksAndMessages(null)
         Ringing.pageLeft(this)
-        if (Ringing.page === this) { Ringing.page = null; Ringing.inCall = false }
+        if (Ringing.page === this) { Ringing.page = null; Ringing.inCall = false; KidTablet.page = "idle"; KidTablet.changed(this) }
         web.destroy()
         super.onDestroy()
     }
@@ -143,6 +227,20 @@ class MainActivity : AppCompatActivity(), CallPage {
             .setMessage(R.string.call_screen_why)
             .setPositiveButton(R.string.call_screen_open) { _, _ ->
                 startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+            }
+            .setNegativeButton(R.string.not_now, null)
+            .show()
+    }
+
+    /** Kids' mode only. Low-memory editions of Android do not offer this; calls then come as a notification. */
+    private fun askForOverlay() {
+        if (store.askedForOverlay || Settings.canDrawOverlays(this) || isFinishing) return
+        if (getSystemService(ActivityManager::class.java).isLowRamDevice) return
+        store.askedForOverlay = true
+        AlertDialog.Builder(this)
+            .setMessage(R.string.overlay_why)
+            .setPositiveButton(R.string.call_screen_open) { _, _ ->
+                runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
             }
             .setNegativeButton(R.string.not_now, null)
             .show()
@@ -194,7 +292,8 @@ class MainActivity : AppCompatActivity(), CallPage {
         timer.removeCallbacks(giveUpConnecting)
         Ringing.answerDone()
         if (!Ringing.inCall) overLockScreen(false)
-        connecting.visibility = TextView.GONE
+        if (wanted == null) connecting.visibility = TextView.GONE
+        KidTablet.changed(this)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -222,12 +321,15 @@ class MainActivity : AppCompatActivity(), CallPage {
             val data = runCatching { JSONObject(message.data.orEmpty()) }.getOrNull() ?: return@addWebMessageListener
             when (data.optString("type")) {
                 "ringing" ->
-                    if (data.optBoolean("ringing")) Ringing.pageRings(this, store.rules.nameOf(data.optString("from")))
+                    if (data.optBoolean("ringing")) data.optString("from").let { Ringing.pageRings(this, store.rules.nameOf(it), it) }
                     else Ringing.pageStopped(this)
-                "hello" -> { toPage = reply; sendDevice(); Ringing.sendAnswer() }
+                "hello" -> { toPage = reply; sendDevice(); Ringing.sendAnswer(); sendWanted() }
                 "layers" -> pageHasLayers = data.optBoolean("open")
-                "contacts" -> store.rulesJson = message.data
-                "call-gone" -> stopConnecting()
+                "contacts" -> { store.rulesJson = message.data; if (data.optBoolean("kid")) askForOverlay() }
+                "call-gone" -> { wantedDone(); stopConnecting() }
+                "opened" -> wantedDone()
+                "kid-state" -> { KidTablet.page = data.optString("state", "idle"); KidTablet.changed(this) }
+                "kid-leave" -> leaveForHome(data.optString("result").ifEmpty { null })
                 "signed-out" -> {
                     store.forgetAccount()
                     if (hasPush()) FirebaseMessaging.getInstance().deleteToken()
@@ -294,12 +396,19 @@ class MainActivity : AppCompatActivity(), CallPage {
             Ringing.pageLeft(this@MainActivity)
             val wasInCall = Ringing.inCall
             Ringing.inCall = url != null && Origins.isCall(url)
+            KidTablet.page = "idle"
             if (Ringing.inCall) stopConnecting()
             else if (wasInCall) overLockScreen(false)
+            KidTablet.changed(this@MainActivity)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) { loadFailed = true; stopConnecting(); offline.visibility = LinearLayout.VISIBLE }
+            if (request.isForMainFrame) {
+                loadFailed = true
+                stopConnecting()
+                offline.visibility = LinearLayout.VISIBLE
+                if (wanted != null) leaveForHome("unanswered")
+            }
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -336,6 +445,8 @@ class MainActivity : AppCompatActivity(), CallPage {
 
     private companion object {
         const val CONNECT_TIMEOUT_MS = 60_000L
+        const val OPEN_TIMEOUT_MS = 20_000L
+        const val INSTALL_DELAY_MS = 5_000L // not between two screens of the same visit
 
         val MEDIA = mapOf(
             PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA,

@@ -11,3 +11,29 @@ git. The bridge needs the matching service account, see "Ringing in the Android 
 
 Android only starts a force-stopped app again when somebody opens it, and after a reboot only once the device has been
 unlocked. Until then calls do not ring.
+
+## Releases and updates
+
+`./release.sh <folder>` runs the tests, builds the signed app and writes it with its `latest.json` into the folder the web
+server offers as `/app/`. The app looks there at most twice a day, checks the SHA-256 and lets Android install it; Android
+refuses anything not signed with the same key. Raise `versionCode` for every release.
+
+The key is in `~/.config/familienruf/` (`familienruf-release.p12`, `signing.properties`), not in git. Back it up: without
+it nobody can be updated any more, everybody would have to uninstall and sign in again.
+
+The first update asks for permission to install. A tablet that must never ask gets the first version with
+`adb install -i org.bunsenbrenner.webconference.family <apk>` (Android 12 or newer).
+
+## Kids' mode with the tablet's own home page
+
+Kids' mode is switched on in the web client. Only then another app, such as Home Assistant, can use (`KidTablet.kt`):
+
+| Direction | Intent | Extras |
+| --- | --- | --- |
+| start a call | activity action `org.bunsenbrenner.webconference.family.CALL` | `contact`: the start code shown in the contact's menu |
+| open the mirror | activity action `org.bunsenbrenner.webconference.family.MIRROR` | |
+| state, to `io.homeassistant.companion.android` | broadcast `org.bunsenbrenner.webconference.family.STATE` | `state`: `calling`, `ringing`, `in_call`, `mirror`, `idle`; with `idle` maybe `result`: `unanswered` |
+
+Afterwards the app goes to the background again. Over another app Android shows an incoming call only as a small
+notification, unless the app may appear on top. Low-memory devices offer no setting for that, only
+`adb shell appops set org.bunsenbrenner.webconference.family SYSTEM_ALERT_WINDOW allow`.

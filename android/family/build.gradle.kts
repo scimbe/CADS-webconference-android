@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application") version "8.5.0"
     id("org.jetbrains.kotlin.android") version "1.9.24"
@@ -7,6 +9,9 @@ plugins {
 // google-services.json is not in git. Without it the app builds and works, but closed apps cannot be woken for a call.
 if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
+// The key every published version is signed with. Lost key = everybody has to reinstall; it is not in git.
+val signing = file(System.getenv("FAMILIENRUF_SIGNING") ?: "${System.getProperty("user.home")}/.config/familienruf/signing.properties")
+
 android {
     namespace = "org.bunsenbrenner.webconference.family"
     compileSdk = 34
@@ -15,8 +20,19 @@ android {
         applicationId = "org.bunsenbrenner.webconference.family"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
+    }
+
+    if (signing.exists()) {
+        val key = Properties().apply { signing.inputStream().use(::load) }
+        signingConfigs.create("family") {
+            storeFile = signing.resolveSibling(key.getProperty("storeFile"))
+            storePassword = key.getProperty("storePassword")
+            keyAlias = key.getProperty("keyAlias")
+            keyPassword = key.getProperty("storePassword")
+        }
+        buildTypes.getByName("release") { signingConfig = signingConfigs.getByName("family") }
     }
 
     compileOptions {

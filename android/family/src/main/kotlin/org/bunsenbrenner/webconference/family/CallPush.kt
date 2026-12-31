@@ -48,22 +48,35 @@ sealed interface CallPush {
 class CallRules(json: String?) {
     private val names = HashMap<String, String>()
     private val blocked = HashSet<String>()
+    private val photos = HashMap<String, String>()
     private var onlyContacts = false
+    /** Kids' mode, see [KidTablet]. */
+    var kid = false
+        private set
 
     init {
         runCatching {
             val rules = JSONObject(json ?: "{}")
             rules.optJSONArray("contacts").each { contacts, i ->
-                contacts.getJSONObject(i).let { names[it.getString("email").lowercase()] = it.optString("name") }
+                contacts.getJSONObject(i).let {
+                    val email = it.getString("email").lowercase()
+                    names[email] = it.optString("name")
+                    it.optString("photo").takeIf(String::isNotEmpty)?.let { photo -> photos[email] = photo }
+                }
             }
             rules.optJSONArray("blocked").each { list, i -> blocked += list.getString(i).lowercase() }
             onlyContacts = rules.optBoolean("onlyContacts")
+            kid = rules.optBoolean("kid")
         }
     }
 
     fun mayRing(email: String) = email.lowercase().let { it !in blocked && (!onlyContacts || it in names) }
 
     fun nameOf(email: String) = names[email.lowercase()].orEmpty().ifBlank { email }
+
+    /** The picture's bytes, from the web client's data: URL. */
+    fun photoOf(email: String): ByteArray? = photos[email.lowercase()]?.substringAfter("base64,", "")
+        ?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }?.takeIf { it.isNotEmpty() }
 
     private fun JSONArray?.each(use: (JSONArray, Int) -> Unit) {
         if (this != null) for (i in 0 until length()) use(this, i)

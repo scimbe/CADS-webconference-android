@@ -24,6 +24,14 @@ class FamilyStore(context: Context) {
         get() = prefs.getBoolean("askedForCallScreen", false)
         set(value) = prefs.edit().putBoolean("askedForCallScreen", value).apply()
 
+    var askedForOverlay: Boolean
+        get() = prefs.getBoolean("askedForOverlay", false)
+        set(value) = prefs.edit().putBoolean("askedForOverlay", value).apply()
+
+    var lookedForUpdate: Long
+        get() = prefs.getLong("lookedForUpdate", 0)
+        set(value) = prefs.edit().putLong("lookedForUpdate", value).apply()
+
     /** Between opening the browser to sign in and its answer, which may find the app restarted. */
     var loginSecret: String?
         get() = prefs.getString("loginSecret", null)

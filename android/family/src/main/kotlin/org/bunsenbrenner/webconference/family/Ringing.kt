@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -27,11 +28,12 @@ import kotlin.concurrent.thread
 import org.json.JSONObject
 
 /** A call this device is ringing for. [channel] is null if only the web page reported it. */
-data class RingingCall(val id: String, val channel: String?, val name: String, val until: Long) {
+data class RingingCall(val id: String, val channel: String?, val name: String, val until: Long, val from: String = "") {
     val remaining get() = until - SystemClock.elapsedRealtime()
 
     fun into(intent: Intent): Intent =
         intent.putExtra("id", id).putExtra("channel", channel).putExtra("name", name).putExtra("until", until)
+            .putExtra("from", from)
 
     companion object {
         const val FROM_PAGE = "page"
@@ -40,6 +42,7 @@ data class RingingCall(val id: String, val channel: String?, val name: String, v
             val id = intent.getStringExtra("id") ?: return null
             return RingingCall(
                 id, intent.getStringExtra("channel"), intent.getStringExtra("name").orEmpty(), intent.getLongExtra("until", 0),
+                intent.getStringExtra("from").orEmpty(),
             )
         }
     }
@@ -58,6 +61,8 @@ interface CallPage {
  * the system turns into [IncomingCallActivity] on a locked device. Main thread only.
  */
 object Ringing {
+    /** Marks that the answered call covers something else, which kids' mode returns to afterwards. */
+    const val FROM_ELSEWHERE = "fromElsewhere"
     private const val CHANNEL = "incoming_calls_ring"
     private const val NOTIFICATION = 1
     private const val PAGE_HEAD_START_MS = 4_000L
@@ -78,6 +83,8 @@ object Ringing {
     private var pageRinging = false
     private var answer: RingingCall? = null
     private var answerUntil = 0L
+
+    val rings get() = shown != null || pageRinging
 
     /** The call the user just answered and the page has not joined yet. */
     val answered get() = answer?.takeIf { SystemClock.elapsedRealtime() < answerUntil }
@@ -101,15 +108,16 @@ object Ringing {
         if (shown?.id == callId) hide(context)
     }
 
-    fun pageRings(context: Context, name: String) {
+    fun pageRings(context: Context, name: String, from: String) {
         if (answered != null) return // the page is about to accept it by itself
         pageRinging = true
         if (pageVisible) {
             hide(context)
             ringInApp(context)
         } else if (shown == null) {
-            show(context, RingingCall(RingingCall.FROM_PAGE, null, name, SystemClock.elapsedRealtime() + PAGE_CARD_MS))
+            show(context, RingingCall(RingingCall.FROM_PAGE, null, name, SystemClock.elapsedRealtime() + PAGE_CARD_MS, from))
         }
+        KidTablet.changed(context)
     }
 
     /** The page's card closed: answered, declined, cancelled or timed out. */
@@ -142,7 +150,8 @@ object Ringing {
         }
         context.startActivity(
             Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(FROM_ELSEWHERE, !pageVisible),
         )
         hide(context)
     }
@@ -193,6 +202,7 @@ object Ringing {
         silence()
         NotificationManagerCompat.from(context).cancel(NOTIFICATION)
         onOver?.invoke()
+        KidTablet.changed(context)
     }
 
     private fun silence() {
@@ -230,6 +240,9 @@ object Ringing {
         // The system repeats the ringtone until the notification goes away, even if this process is frozen or killed.
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
         NotificationManagerCompat.from(context).notify(NOTIFICATION, notification)
+        KidTablet.changed(context)
+        // On an unlocked device the system shows only a small notification, which a child does not understand.
+        if (Settings.canDrawOverlays(context) && FamilyStore(context).rules.kid) context.startActivity(call.into(Intent(screen)))
         main.postDelayed({ if (shown?.id == call.id && call.remaining <= 0) hide(context) }, call.remaining + 100)
     }
 

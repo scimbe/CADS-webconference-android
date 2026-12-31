@@ -10,6 +10,12 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
+    <!-- Updates.kt: the app updates itself, there is no store -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Kids' mode: the call screen may come up over the tablet's home page, not only as a small notification -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -37,6 +43,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="familienruf" android:host="login" />
             </intent-filter>
+            <!-- From the tablet's home page, see KidTablet.kt. Not BROWSABLE: no web page can start a call. -->
+            <intent-filter>
+                <action android:name="org.bunsenbrenner.webconference.family.CALL" />
+                <action android:name="org.bunsenbrenner.webconference.family.MIRROR" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -48,6 +60,7 @@
             android:taskAffinity="" />
 
         <receiver android:name=".DeclineReceiver" android:exported="false" />
+        <receiver android:name=".UpdateReceiver" android:exported="false" />
 
         <service android:name=".CallPushService" android:exported="false">
             <intent-filter>

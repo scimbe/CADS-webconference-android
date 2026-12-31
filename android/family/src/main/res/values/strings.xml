@@ -9,6 +9,9 @@
     <string name="call_screen_why">Damit Anrufe auch bei gesperrtem Gerät groß angezeigt werden, bitte im nächsten Fenster „Vollbildbenachrichtigungen“ erlauben.</string>
     <string name="call_screen_open">Einstellungen öffnen</string>
     <string name="not_now">Nicht jetzt</string>
+    <string name="overlay_why">Damit Anrufe auf dem Kindertablet groß erscheinen, bitte im nächsten Fenster „Über anderen Apps einblenden“ erlauben.</string>
+    <string name="update_ready">Version %1$s ist da. Das Aktualisieren dauert wenige Sekunden, danach die App wieder öffnen.</string>
+    <string name="update_now">Aktualisieren</string>
     <string name="no_browser">Zum Anmelden wird ein Browser gebraucht.</string>
     <string name="sign_in_failed">Das Anmelden hat nicht geklappt. Bitte noch einmal versuchen.</string>
     <string name="offline">Keine Verbindung. Bitte WLAN prüfen.</string>
