@@ -69,6 +69,10 @@ class FamilyStore(context: Context) {
         get() = prefs.getLong("sawExitsUntil", 0)
         set(value) = prefs.edit().putLong("sawExitsUntil", value).apply()
 
+    var pushLateReported: Long
+        get() = prefs.getLong("pushLateReported", 0)
+        set(value) = prefs.edit().putLong("pushLateReported", value).apply()
+
     /** Alarm volume from before the ringing, see [KidRing]; -1: nothing to put back. */
     var volumeBefore: Int
         get() = prefs.getInt("volumeBefore", -1)

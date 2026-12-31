@@ -40,7 +40,6 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
@@ -508,7 +507,7 @@ class MainActivity : AppCompatActivity(), CallPage {
 
     private fun sendApp() = send(
         JSONObject().put("type", "app").put("version", Reports.versionName(this)).put("save", Saving.possible)
-            .put("notify", NotificationManagerCompat.from(this).areNotificationsEnabled()).put("settings", true),
+            .put("notify", Ringing.mayShow(this)).put("settings", true),
     )
 
     private fun saved(ok: Boolean) = send(JSONObject().put("type", "saved").put("ok", ok))

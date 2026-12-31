@@ -242,7 +242,8 @@ object Ringing {
         ringing(context).forEach { manager.cancel(it.tag, NOTIFICATION) }
     }
 
-    private fun mayShow(context: Context): Boolean {
+    /** Not if notifications, or only those for calls, are switched off. */
+    fun mayShow(context: Context): Boolean {
         val manager = NotificationManagerCompat.from(context)
         val channel = manager.getNotificationChannel(if (FamilyStore(context).rules.kid) KidRing.CHANNEL else CHANNEL)
         return manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE

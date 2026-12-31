@@ -20,6 +20,9 @@ sealed interface CallPush {
         private const val RING_MS = 40_000L
         private const val CALL_LIFETIME_MS = 60_000L
         private const val TIME_TO_JOIN_MS = 10_000L
+        private const val LATE_MS = 10_000L
+        private const val PRIORITY_HIGH = 1
+        private const val PRIORITY_NORMAL = 2
 
         /** Null for anything this device's key did not encrypt, e.g. a push still under way for a previous account. */
         fun decode(blob: String?, key: String): CallPush? = runCatching {
@@ -39,6 +42,14 @@ sealed interface CallPush {
                 else -> null
             }
         }.getOrNull()
+
+        /**
+         * Whether a push came worse than the bridge sent it: with less priority, or a call later than it should. The
+         * priorities are those of RemoteMessage. An impossible age says nothing, see [ringMillis].
+         */
+        fun cameBadly(push: CallPush, ageMs: Long, priority: Int, original: Int): Boolean =
+            (original == PRIORITY_HIGH && priority == PRIORITY_NORMAL) ||
+                (push is Incoming && ageMs in LATE_MS + 1..CALL_LIFETIME_MS)
 
         /**
          * How long to ring for a push of the given age. The bridge drops a call after 60 s, and answering takes a few

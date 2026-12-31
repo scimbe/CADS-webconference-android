@@ -73,6 +73,22 @@ class CallPushTest {
         assertEquals(40_000, CallPush.ringMillis(3_600_000))
     }
 
+    @Test fun noticesPushesThatCameBadly() {
+        val call = CallPush.Incoming("id-1", "c1", "mama@example.com")
+        val mail = CallPush.Mail("mama@example.com")
+        val high = 1
+        val normal = 2
+        assertFalse(CallPush.cameBadly(call, 800, high, high))
+        assertTrue("downgraded", CallPush.cameBadly(call, 800, normal, high))
+        assertTrue("downgraded", CallPush.cameBadly(mail, 800, normal, high))
+        assertTrue("late", CallPush.cameBadly(call, 10_001, high, high))
+        assertFalse("a phone that was off gets its messages late", CallPush.cameBadly(mail, 3_600_000, high, high))
+        assertFalse("sent that way", CallPush.cameBadly(CallPush.Over("id-1"), 30_000, normal, normal))
+        assertFalse("Android did not say", CallPush.cameBadly(call, 800, 0, high))
+        assertFalse("wrong clock", CallPush.cameBadly(call, -90_000, high, high))
+        assertFalse("wrong clock", CallPush.cameBadly(call, 3_600_000, high, high))
+    }
+
     @Test fun ringsOnlyForPeopleTheUserAllows() {
         val rules = """{"contacts":[{"email":"Mama@example.com","name":"Mama"},{"email":"opa@example.com","name":""}],
             "blocked":["eve@example.com"],"onlyContacts":%s}"""
