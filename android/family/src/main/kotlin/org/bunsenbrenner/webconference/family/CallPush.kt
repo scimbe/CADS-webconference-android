@@ -12,7 +12,8 @@ sealed interface CallPush {
     data class Incoming(val callId: String, val channel: String, val from: String) : CallPush
     /** [missedFrom] is set if nobody answered: neither taken nor turned down. */
     data class Over(val callId: String, val missedFrom: String? = null, val at: Long = 0) : CallPush
-    data class Mail(val from: String) : CallPush
+    /** [tag] stands for the group the message belongs to, see [CallRules.mayTell]; null in a private chat. */
+    data class Mail(val from: String, val tag: String? = null) : CallPush
 
     companion object {
         private const val IV_BYTES = 12
@@ -31,7 +32,7 @@ sealed interface CallPush {
             val json = JSONObject(String(cipher.doFinal(raw, IV_BYTES, raw.size - IV_BYTES)))
             when (json.getString("type")) {
                 "call" -> Incoming(json.getString("callId"), json.getString("channel"), json.getString("from"))
-                "mail" -> Mail(json.getString("from"))
+                "mail" -> Mail(json.getString("from"), json.optString("tag").ifEmpty { null })
                 "end" ->
                     if (json.optBoolean("missed")) Over(json.getString("callId"), json.getString("from"), json.getLong("at"))
                     else Over(json.getString("callId"))
@@ -54,6 +55,8 @@ class CallRules(json: String?) {
     private val names = HashMap<String, String>()
     private val blocked = HashSet<String>()
     private val photos = HashMap<String, String>()
+    /** Tag of a group to whether it may notify: not if it is muted, or not allowed on a child's tablet. */
+    private val groups = HashMap<String, Boolean>()
     private var onlyContacts = false
     /** Kids' mode, see [KidTablet]. */
     var kid = false
@@ -72,10 +75,14 @@ class CallRules(json: String?) {
             rules.optJSONArray("blocked").each { list, i -> blocked += list.getString(i).lowercase() }
             onlyContacts = rules.optBoolean("onlyContacts")
             kid = rules.optBoolean("kid")
+            rules.optJSONObject("groups")?.let { list -> list.keys().forEach { groups[it] = list.optBoolean(it) } }
         }
     }
 
     fun mayRing(email: String) = email.lowercase().let { it !in blocked && (!onlyContacts || it in names) }
+
+    /** A group this device has not heard of yet may be new. A child only hears of groups a grown-up has allowed. */
+    fun mayTell(push: CallPush.Mail) = mayRing(push.from) && (push.tag == null || groups[push.tag] ?: !kid)
 
     fun nameOf(email: String) = names[email.lowercase()].orEmpty().ifBlank { email }
 

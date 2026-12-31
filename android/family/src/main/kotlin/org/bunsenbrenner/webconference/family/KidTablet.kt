@@ -42,6 +42,7 @@ object KidTablet {
 
     /** Never says who calls. Only the home page's app gets it. */
     fun changed(context: Context, result: String? = null) {
+        Ringing.page?.keepAwake()
         val app = context.applicationContext
         if (result != null) this.result = result
         tellIn(SETTLE_MS, app)

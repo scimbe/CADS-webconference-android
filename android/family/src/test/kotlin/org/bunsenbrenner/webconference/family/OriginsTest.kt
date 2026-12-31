@@ -19,6 +19,15 @@ class OriginsTest {
         assertFalse(Origins.staysInApp("intent://x#Intent;end"))
     }
 
+    @Test fun aChildNeverGetsToTheBrowser() {
+        for (url in listOf("https://github.com/scimbe", "http://example.org/", "mailto:oma@example.org")) {
+            assertTrue(url, Origins.mayOpenOutside(url, kid = false))
+            assertFalse(url, Origins.mayOpenOutside(url, kid = true))
+        }
+        assertFalse(Origins.mayOpenOutside("intent://x#Intent;end", kid = false))
+        assertFalse(Origins.mayOpenOutside("tel:123", kid = false))
+    }
+
     @Test fun tellsTheCallScreenFromTheRest() {
         assertTrue(Origins.isCall("https://webconference.bunsenbrenner.org/?ws=wss%3A%2F%2Fx&grant=ab&role=callee"))
         assertFalse(Origins.isCall("https://webconference.bunsenbrenner.org/"))

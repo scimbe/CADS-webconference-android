@@ -58,6 +58,7 @@ interface CallPage {
     fun click(buttonId: String)
     fun leaveCall()
     fun showOverLockScreen()
+    fun keepAwake()
 }
 
 /**

@@ -20,6 +20,27 @@ class CallPushTest {
         assertEquals(CallPush.Mail("mama@example.com"), CallPush.decode("CQkJCQkJCQkJCQkJXKfw7c6V41uCD6pRisiP/bLCDJ4W1NWtDsMn5rAMYBejiYLtgT1HMgKydmiCT06IBp8R6/2WYDPB", key))
     }
 
+    @Test fun readsWhichGroupAMessageBelongsTo() {
+        assertEquals(CallPush.Mail("mama@example.com", TAG), CallPush.decode("CQkJCQkJCQkJCQkJXKfw7c6V41uCD6pRisiP/bLCDJ4W1NWtDsMn5rAMYBejiYLtgT1HMlOR0XcjFtn2TGWspyahmHldVmD1NXIf6FxOuj29E9qU4NmoFtyN4ZM/lAY8rg58XeJsfTALIxyPrzk=", key))
+    }
+
+    @Test fun tellsOnlyOfGroupsThatMayNotify() {
+        val rules = """{"contacts":[{"email":"oma@example.com","name":"Oma"}],"blocked":["eve@example.com"],"onlyContacts":%s,"kid":%s,"groups":%s}"""
+        fun tells(groups: String, tag: String? = TAG, from: String = "oma@example.com", kid: Boolean = false) =
+            CallRules(rules.format(kid, kid, groups)).mayTell(CallPush.Mail(from, tag))
+        for (kid in listOf(false, true)) {
+            assertTrue("a private message", tells("{}", tag = null, kid = kid))
+            assertTrue(tells("""{"$TAG":true}""", kid = kid))
+            assertFalse("muted, or not allowed for the child", tells("""{"$TAG":false}""", kid = kid))
+            assertFalse(tells("""{"$TAG":true}""", from = "eve@example.com", kid = kid))
+        }
+        assertTrue("maybe a new group", tells("{}"))
+        assertFalse("nobody has allowed it yet", tells("{}", kid = true))
+        assertFalse("not a contact of the child", tells("""{"$TAG":true}""", from = "stranger@example.com", kid = true))
+        assertTrue("from a web page that knows no groups", CallRules("""{"contacts":[]}""").mayTell(CallPush.Mail("oma@example.com", TAG)))
+        assertTrue("damaged groups change nothing else", CallRules("""{"kid":true,"groups":[1]}""").run { kid && mayTell(CallPush.Mail("oma@example.com")) })
+    }
+
     @Test fun tellsMissedCallsFromEndedOnes() {
         assertEquals(
             CallPush.Over("id-1", "mama@example.com", 1767200000000),
@@ -88,4 +109,6 @@ class CallPushTest {
         assertNull(rules.photoOf("mama@example.com"))
         assertFalse(CallRules(null).kid)
     }
+
+    private companion object { const val TAG = "0123456789abcdef0123456789abcdef" }
 }

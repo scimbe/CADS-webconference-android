@@ -48,6 +48,8 @@ Afterwards the app goes to the background again, also when the child opened it b
 notification, unless the app may appear on top. Low-memory devices offer no setting for that, only
 `adb shell appops set org.bunsenbrenner.webconference.family SYSTEM_ALERT_WINDOW allow`.
 
+Links to other websites do nothing in kids' mode. Signing in still opens the browser, after a question for grown-ups.
+
 ## Error reports
 
 After a crash, a frozen app or page, or a call during which the app went away, the app sends technical details to the

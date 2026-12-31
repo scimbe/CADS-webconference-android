@@ -76,11 +76,14 @@ class MainActivity : AppCompatActivity(), CallPage {
     private var returnHome = false
     private var update: Pair<Update, File>? = null
     private var visible = false
+    /** The page calls somebody, uses the camera or plays a film, see [WATCH_BUSY]. */
+    private var pageBusy = false
     private var loadFailed = false
     /** The server's answer to the running load was an error. Android may say so before or after onPageStarted. */
     @Volatile private var serverFailed = false
     private var loadSince = 0L
     private var updateQuestion: AlertDialog? = null
+    private var signInQuestion: AlertDialog? = null
     private var pendingMedia: PermissionRequest? = null
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
 
@@ -96,7 +99,6 @@ class MainActivity : AppCompatActivity(), CallPage {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = FamilyStore(this)
         saving = Saving(contentResolver)
         if (!Ringing.rings) KidRing.restore(this)
@@ -325,6 +327,16 @@ class MainActivity : AppCompatActivity(), CallPage {
             .show()
     }
 
+    /** Kids' mode: signing in leads to the browser. Without it a tablet that was signed out would not come back. */
+    private fun askGrownUp() {
+        if (signInQuestion?.isShowing == true || isFinishing) return
+        signInQuestion = AlertDialog.Builder(this)
+            .setMessage(R.string.sign_in_grown_up)
+            .setPositiveButton(R.string.sign_in_go) { _, _ -> startSignIn() }
+            .setNegativeButton(R.string.not_now, null)
+            .show()
+    }
+
     private fun startSignIn() {
         val secret = Login.newSecret()
         store.loginSecret = secret
@@ -391,6 +403,12 @@ class MainActivity : AppCompatActivity(), CallPage {
 
     override fun showOverLockScreen() = startConnecting()
 
+    /** The screen goes dark after the usual time, except while something runs that nobody touches it for. */
+    override fun keepAwake() {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (pageBusy || !Ringing.quiet) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
     /**
      * From answering until the page has joined the call. The cover hides the chats, which would otherwise be readable
      * on a locked device while the page loads.
@@ -448,13 +466,14 @@ class MainActivity : AppCompatActivity(), CallPage {
                     Ringing.sendAnswer()
                     sendWanted()
                 }
+                "busy" -> { pageBusy = data.optBoolean("busy"); keepAwake() }
                 "layers" -> pageHasLayers = data.optBoolean("open")
                 "contacts" -> {
                     val wasKid = store.rules.kid
                     store.rulesJson = message.data; fullScreen()
                     // A grown-up has just left kids' mode with the PIN: now somebody can say yes to a waiting update.
                     if (wasKid && !store.rules.kid && store.updateNeedsYes > Updates.installed(this)) lookNow()
-                    if (data.optBoolean("kid")) askForOverlay() else KidTablet.page = "idle"
+                    if (data.optBoolean("kid")) askForOverlay() else { KidTablet.page = "idle"; keepAwake() }
                 }
                 "call-gone" -> { wantedDone(); stopConnecting() }
                 "opened" -> wantedDone()
@@ -484,6 +503,7 @@ class MainActivity : AppCompatActivity(), CallPage {
             }
         }
         WebViewCompat.addDocumentStartJavaScript(view, WATCH_CARD, origin)
+        WebViewCompat.addDocumentStartJavaScript(view, WATCH_BUSY, origin)
     }
 
     private fun sendApp() = send(
@@ -570,8 +590,8 @@ class MainActivity : AppCompatActivity(), CallPage {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (Origins.staysInApp(request.url.toString())) return false
-            if (Origins.isLogin(request.url.toString())) { startSignIn(); return true }
-            if (request.url.scheme in setOf("https", "http", "mailto")) {
+            if (Origins.isLogin(request.url.toString())) { if (store.rules.kid) askGrownUp() else startSignIn(); return true }
+            if (Origins.mayOpenOutside(request.url.toString(), store.rules.kid)) {
                 try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (_: ActivityNotFoundException) {}
             }
             return true
@@ -590,6 +610,7 @@ class MainActivity : AppCompatActivity(), CallPage {
             loadSince = SystemClock.elapsedRealtime()
             toPage = null
             pageHasLayers = false
+            pageBusy = false
             Ringing.pageLeft(this@MainActivity)
             val wasInCall = Ringing.inCall
             Ringing.inCall = url != null && Origins.isCall(url) && !loadFailed
@@ -696,6 +717,22 @@ class MainActivity : AppCompatActivity(), CallPage {
               new MutationObserver(report).observe(card, { attributes: true, attributeFilter: ['hidden'] });
               report();
             });
+        """
+
+        // Asked every 2 s, because a film that is taken off the page while it plays says nothing. The ids: ringing
+        // somebody, the chat's camera, and a call or its practice (index.html there).
+        const val WATCH_BUSY = """
+            (() => {
+              let last = false;
+              const open = (id) => document.getElementById(id)?.hidden === false;
+              setInterval(() => {
+                const busy = open('btn-cancel-call') || open('chat-camera') || open('call-screen')
+                  || [...document.querySelectorAll('video')].some((v) => !v.paused && !v.ended);
+                if (busy === last) return;
+                last = busy;
+                familyApp.postMessage(JSON.stringify({ type: 'busy', busy }));
+              }, 2000);
+            })();
         """
     }
 }

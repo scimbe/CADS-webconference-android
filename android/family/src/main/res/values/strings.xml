@@ -23,6 +23,8 @@
     <string name="update_ready">Version %1$s ist da. Das Aktualisieren dauert wenige Sekunden, danach die App wieder öffnen.</string>
     <string name="update_now">Aktualisieren</string>
     <string name="no_browser">Zum Anmelden wird ein Browser gebraucht.</string>
+    <string name="sign_in_grown_up">Dieses Tablet ist abgemeldet. Zum Anmelden öffnet sich der Browser. Das bitte nur Erwachsene.</string>
+    <string name="sign_in_go">Anmelden</string>
     <string name="sign_in_failed">Das Anmelden hat nicht geklappt. Bitte noch einmal versuchen.</string>
     <string name="offline">Keine Verbindung. Bitte WLAN prüfen.</string>
     <string name="retry">Nochmal versuchen</string>
