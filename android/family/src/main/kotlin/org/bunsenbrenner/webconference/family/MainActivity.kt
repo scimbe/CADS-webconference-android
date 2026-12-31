@@ -135,6 +135,9 @@ class MainActivity : AppCompatActivity(), CallPage {
         else message.put("what", "call").put("contact", intent.getStringExtra(KidTablet.CONTACT).orEmpty())
         returnHome = true
         wanted = message
+        // At once: the page may take a while to load, and the home page would take that for a failure.
+        KidTablet.page = if (intent.action == KidTablet.MIRROR) "mirror" else "calling"
+        KidTablet.changed(this)
         connecting.visibility = TextView.VISIBLE
         timer.removeCallbacks(giveUpWanted)
         timer.postDelayed(giveUpWanted, OPEN_TIMEOUT_MS)
@@ -325,7 +328,7 @@ class MainActivity : AppCompatActivity(), CallPage {
                     else Ringing.pageStopped(this)
                 "hello" -> { toPage = reply; sendDevice(); Ringing.sendAnswer(); sendWanted() }
                 "layers" -> pageHasLayers = data.optBoolean("open")
-                "contacts" -> { store.rulesJson = message.data; if (data.optBoolean("kid")) askForOverlay() }
+                "contacts" -> { store.rulesJson = message.data; if (data.optBoolean("kid")) askForOverlay() else KidTablet.page = "idle" }
                 "call-gone" -> { wantedDone(); stopConnecting() }
                 "opened" -> wantedDone()
                 "kid-state" -> { KidTablet.page = data.optString("state", "idle"); KidTablet.changed(this) }
@@ -396,7 +399,7 @@ class MainActivity : AppCompatActivity(), CallPage {
             Ringing.pageLeft(this@MainActivity)
             val wasInCall = Ringing.inCall
             Ringing.inCall = url != null && Origins.isCall(url)
-            KidTablet.page = "idle"
+            if (wanted == null) KidTablet.page = "idle"
             if (Ringing.inCall) stopConnecting()
             else if (wasInCall) overLockScreen(false)
             KidTablet.changed(this@MainActivity)
