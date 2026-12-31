@@ -26,4 +26,11 @@ class UpdateTest {
         assertNull(Update.parse("<html>", 5))
         assertNull(Update.parse("{}", 5))
     }
+
+    @Test fun `silently once per version, until Android wants a yes`() {
+        assertEquals(true, Updates.mayTrySilently(sdk = 35, version = 12, needsYes = 0))
+        assertEquals(false, Updates.mayTrySilently(sdk = 35, version = 12, needsYes = 12))
+        assertEquals(true, Updates.mayTrySilently(sdk = 35, version = 13, needsYes = 12))
+        assertEquals(false, Updates.mayTrySilently(sdk = 30, version = 12, needsYes = 0))
+    }
 }

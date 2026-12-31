@@ -74,7 +74,7 @@ class MainActivity : AppCompatActivity(), CallPage {
     private val giveUpWanted = Runnable { if (wanted != null) leaveForHome("unanswered") }
     /** Kids' mode: something else was on the screen before and comes back when this is over. */
     private var returnHome = false
-    private var update: File? = null
+    private var update: Pair<Update, File>? = null
     private var visible = false
     private var loadFailed = false
     private var pendingMedia: PermissionRequest? = null
@@ -221,7 +221,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         Ringing.pageVisible(this, true)
         OngoingCall.sync(this, visible)
         Mail.seen(this)
-        Updates.look(this) { found, file -> update = file; offerUpdate(found) }
+        Updates.look(this) { found, file -> update = found to file; offerUpdate(found) }
     }
 
     private val idle get() = Ringing.quiet && wanted == null
@@ -234,19 +234,24 @@ class MainActivity : AppCompatActivity(), CallPage {
         AlertDialog.Builder(this)
             .setMessage(getString(R.string.update_ready, found.versionName))
             .setPositiveButton(R.string.update_now) { _, _ ->
-                val file = update ?: return@setPositiveButton
+                val (version, file) = update ?: return@setPositiveButton
                 Updates.askUser = { question -> if (visible) startActivity(question) }
-                Updates.install(this, file)
+                Updates.install(this, version, file)
             }
             .setNegativeButton(R.string.not_now) { _, _ -> store.updateDeclined = System.currentTimeMillis() }
             .show()
     }
 
+    private fun lookNow() = Updates.look(this, now = true, say = { send(JSONObject().put("type", "update").put("state", it)) }) { found, file ->
+        update = found to file
+        offerUpdate(found, asked = true)
+    }
+
     private fun installUnseen() {
-        val file = update ?: return
+        val (version, file) = update ?: return
         if (!store.rules.kid || !idle) return
         update = null
-        Updates.install(this, file)
+        if (Updates.mayTrySilently(Build.VERSION.SDK_INT, version.versionCode, store.updateNeedsYes)) Updates.install(this, version, file)
     }
 
     override fun onStop() {
@@ -419,16 +424,20 @@ class MainActivity : AppCompatActivity(), CallPage {
                     sendWanted()
                 }
                 "layers" -> pageHasLayers = data.optBoolean("open")
-                "contacts" -> { store.rulesJson = message.data; fullScreen(); if (data.optBoolean("kid")) askForOverlay() else KidTablet.page = "idle" }
+                "contacts" -> {
+                    val wasKid = store.rules.kid
+                    store.rulesJson = message.data; fullScreen()
+                    // A grown-up has just left kids' mode with the PIN: now somebody can say yes to a waiting update.
+                    if (wasKid && !store.rules.kid && store.updateNeedsYes > Updates.installed(this)) lookNow()
+                    if (data.optBoolean("kid")) askForOverlay() else KidTablet.page = "idle"
+                }
                 "call-gone" -> { wantedDone(); stopConnecting() }
                 "opened" -> wantedDone()
                 "share-taken" -> shared = null
                 "call-with" -> if (Ringing.inCall) Ringing.callWith = data.optString("email")
                 "call-over" -> callOver()
                 "missed-seen" -> Missed.seen(this, data.optString("from"))
-                "check-update" -> Updates.look(this, now = true, say = { send(JSONObject().put("type", "update").put("state", it)) }) { found, file ->
-                    update = file; offerUpdate(found, asked = true)
-                }
+                "check-update" -> lookNow()
                 "save" -> saving.begin(data.optString("name"), data.optString("mime"), data.optLong("size"), ::saved)
                 "save-part" -> saving.part(data.optString("data"), ::saved)
                 "kid-state" -> { KidTablet.page = data.optString("state", "idle"); KidTablet.changed(this) }

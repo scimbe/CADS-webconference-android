@@ -49,7 +49,7 @@ object Updates {
 
     private var busy = false
     private val waiting = mutableListOf<(String) -> Unit>()
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /**
      * Calls [ready] with a verified file if there is something newer. [now]: somebody is waiting for the answer, or the
@@ -65,9 +65,7 @@ object Updates {
         waiting += say
         thread {
             val found = runCatching {
-                val info = app.packageManager.getPackageInfo(app.packageName, 0)
-                val installed = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else @Suppress("DEPRECATION") info.versionCode
-                val update = Update.parse(open("latest.json") { it.readBytes().decodeToString() }, installed)
+                val update = Update.parse(open("latest.json") { it.readBytes().decodeToString() }, installed(app))
                 update?.let { main.post { waiting.forEach { say -> say("loading") } }; it to fetch(app, it) }
             }
             main.post {
@@ -78,6 +76,11 @@ object Updates {
                 found.onSuccess { store.lookedForUpdate = time; it?.let { (update, file) -> ready(update, file) } }
             }
         }
+    }
+
+    fun installed(context: Context): Int {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else @Suppress("DEPRECATION") info.versionCode
     }
 
     private fun fetch(app: Context, update: Update): File {
@@ -124,12 +127,14 @@ object Updates {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** Android asks nobody: this app also installed the current version. */
-    fun silent(context: Context) = Build.VERSION.SDK_INT >= 31 &&
-        runCatching { context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName }.getOrNull() == context.packageName
+    /**
+     * From Android 12 on an app may update itself without a question, but Android decides that anew each time. So it is
+     * tried once per version; if Android wants a yes, [UpdateReceiver] remembers that.
+     */
+    fun mayTrySilently(sdk: Int, version: Int, needsYes: Int) = sdk >= 31 && version != needsYes
 
-    /** Silent if this app was also what installed the current version, otherwise Android asks (see [askUser]). */
-    fun install(context: Context, file: File) {
+    /** Silent if Android allows it, otherwise it asks (see [askUser]). */
+    fun install(context: Context, update: Update, file: File) {
         val app = context.applicationContext
         runCatching {
             val installer = app.packageManager.packageInstaller
@@ -145,33 +150,50 @@ object Updates {
                     session.fsync(to)
                 }
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-                val answer = PendingIntent.getBroadcast(app, id, Intent(app, UpdateReceiver::class.java), flags)
+                val answer = PendingIntent.getBroadcast(app, id, Intent(app, UpdateReceiver::class.java).putExtra(UpdateReceiver.VERSION, update.versionCode), flags)
                 session.commit(answer.intentSender)
             }
-        }.onFailure { Log.w(TAG, "update not installed", it) }
+        }.onFailure { Log.w(TAG, "update not installed", it); report(app, update.versionCode, it.toString()) }
     }
+}
+
+private fun report(context: Context, version: Int, what: String) {
+    val store = FamilyStore(context)
+    if (store.updateReported == version) return
+    store.updateReported = version
+    Reports.add("update-stuck", "version $version: $what")
 }
 
 /** Android's answer to [Updates.install]. After a success this process is gone, so only questions and failures arrive. */
 class UpdateReceiver : BroadcastReceiver() {
     @Suppress("DEPRECATION")
     override fun onReceive(context: Context, intent: Intent) {
+        val version = intent.getIntExtra(VERSION, 0)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let { Updates.askUser?.invoke(it) }
+            val ask = Updates.askUser
+            if (ask != null) intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let(ask)
+            else {
+                FamilyStore(context).updateNeedsYes = version
+                report(context, version, "Android wants somebody's yes")
+            }
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
-            Log.w("Updates", "update refused ($status): ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+            val why = "refused ($status): ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}"
+            Log.w("Updates", why)
+            if (status != PackageInstaller.STATUS_FAILURE_ABORTED) report(context, version, why) // that one is somebody's no
         }
         Updates.askUser = null
     }
+
+    companion object { const val VERSION = "version" }
 }
 
-/** Looks a few times a day over Wi-Fi, for people who hardly open the app. Installs only what needs no question. */
+/** Looks a few times a day over Wi-Fi, for people who hardly open the app. Never asks. */
 class UpdateJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
-        if (!Updates.silent(this)) return false
-        Updates.look(this, now = true, say = { if (it != "loading" && it != "ready") jobFinished(params, false) }) { _, file ->
-            if (Ringing.quiet && !Ringing.pageVisible) Updates.install(this, file) // ends this process
+        Updates.look(this, now = true, say = { if (it != "loading" && it != "ready") jobFinished(params, false) }) { found, file ->
+            val may = Updates.mayTrySilently(Build.VERSION.SDK_INT, found.versionCode, FamilyStore(this).updateNeedsYes)
+            if (may && Ringing.quiet && !Ringing.pageVisible) Updates.install(this, found, file) // ends this process
             jobFinished(params, false)
         }
         return true

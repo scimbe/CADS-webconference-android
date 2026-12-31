@@ -16,7 +16,7 @@ unlocked. Until then calls do not ring.
 
 `./release.sh <folder>` runs the tests, builds the signed app and writes it with its `latest.json` into the folder the web
 server offers as `/app/`. The app looks there when it is opened (at most every 15 minutes), on "Check for updates" in the
-menu, and every six hours over Wi-Fi (`UpdateJob`, installs only what needs no question). It checks the SHA-256 and lets
+menu, and every six hours over Wi-Fi (`UpdateJob`, never asks). It checks the SHA-256 and lets
 Android install it, never during a call; Android refuses anything not signed with the same key. Raise `versionCode` for every release.
 
 The key is in `~/.config/familienruf/` (`familienruf-release.p12`, `signing.properties`), not in git. Back it up: without
@@ -24,6 +24,7 @@ it nobody can be updated any more, everybody would have to uninstall and sign in
 
 The first update asks for permission to install. A tablet that must never ask gets the first version with
 `adb install -i org.bunsenbrenner.webconference.family <apk>` (Android 12 or newer).
+If Android wants a yes in kids' mode all the same, the app reports it and asks as soon as a grown-up leaves kids' mode with the PIN.
 
 ## Kids' mode with the tablet's own home page
 

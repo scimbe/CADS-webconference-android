@@ -33,6 +33,16 @@ class FamilyStore(context: Context) {
         get() = prefs.getLong("lookedForUpdate", 0)
         set(value) = prefs.edit().putLong("lookedForUpdate", value).apply()
 
+    /** The version Android does not install without somebody's yes. It waits for a grown-up, see [Updates]. */
+    var updateNeedsYes: Int
+        get() = prefs.getInt("updateNeedsYes", 0)
+        set(value) = prefs.edit().putInt("updateNeedsYes", value).apply()
+
+    /** The version whose failed installation has been reported, so that every try does not send another report. */
+    var updateReported: Int
+        get() = prefs.getInt("updateReported", 0)
+        set(value) = prefs.edit().putInt("updateReported", value).apply()
+
     /** When somebody last said "not now", so that opening the app does not ask every time. */
     var updateDeclined: Long
         get() = prefs.getLong("updateDeclined", 0)
