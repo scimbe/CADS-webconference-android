@@ -12,6 +12,12 @@ class ReportsTest {
         assertEquals("at MainActivity.onCreate(MainActivity.kt:95)", Reports.mask("at MainActivity.onCreate(MainActivity.kt:95)"))
     }
 
+    @Test fun masksIpv6ButNoTimes() {
+        assertEquals("OK relay-only x r=<ip> sp=0", Reports.mask("OK relay-only x r=2001:db8:85a3:12:34:8a2e:370:7334 sp=0"))
+        assertEquals("from <ip>, <ip>", Reports.mask("from 2001:db8::1, FE80::1:2"))
+        for (line in listOf("12:34:56.789 joined", "app.js:12:34", "2026-01-01T12:34:56.789Z")) assertEquals(line, Reports.mask(line))
+    }
+
     @Test fun closingTheAppIsOnlyNewsDuringACall() {
         assertNull(Reports.kindOf(10, duringCall = false))
         assertEquals("call-cut-off", Reports.kindOf(10, duringCall = true))

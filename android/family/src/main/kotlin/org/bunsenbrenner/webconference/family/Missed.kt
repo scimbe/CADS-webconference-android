@@ -36,7 +36,7 @@ object Missed {
         )
         val callBack = PendingIntent.getActivity(
             context, from.hashCode(),
-            Intent(context, MainActivity::class.java).setAction(CALL_BACK)
+            store.sign(Intent(context, MainActivity::class.java)).setAction(CALL_BACK)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(CALL_BACK, from),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

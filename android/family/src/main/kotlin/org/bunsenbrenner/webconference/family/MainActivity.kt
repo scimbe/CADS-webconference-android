@@ -65,7 +65,7 @@ class MainActivity : AppCompatActivity(), CallPage {
     private lateinit var saving: Saving
     private val timer = Handler(Looper.getMainLooper())
     private val giveUpConnecting = Runnable { stopConnecting() }
-    private val tryAgain = Runnable { if (loadFailed && !isDestroyed) web.loadUrl(Origins.START_URL) }
+    private val tryAgain = Runnable { if (loadFailed && !isDestroyed) loadStart() }
     private var toPage: JavaScriptReplyProxy? = null
     private var pageHasLayers = false
     /** What the tablet's home page asked for and the web page has not taken over yet. */
@@ -77,6 +77,10 @@ class MainActivity : AppCompatActivity(), CallPage {
     private var update: Pair<Update, File>? = null
     private var visible = false
     private var loadFailed = false
+    /** The server's answer to the running load was an error. Android may say so before or after onPageStarted. */
+    @Volatile private var serverFailed = false
+    private var loadSince = 0L
+    private var updateQuestion: AlertDialog? = null
     private var pendingMedia: PermissionRequest? = null
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
 
@@ -123,7 +127,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         })
         Ringing.page = this
         if (Ringing.answered != null) startConnecting() else askForPermissions()
-        web.loadUrl(Origins.START_URL)
+        loadStart()
         if (savedInstanceState == null) arrivedBy(intent)
     }
 
@@ -142,7 +146,7 @@ class MainActivity : AppCompatActivity(), CallPage {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         arrivedBy(intent)
-        if (Ringing.answered != null) { startConnecting(); if (loadFailed) loadAgain() }
+        if (Ringing.answered != null) { startConnecting(); if (pageStuck) loadAgain() }
     }
 
     private fun arrivedBy(intent: Intent) {
@@ -152,12 +156,12 @@ class MainActivity : AppCompatActivity(), CallPage {
             KidTablet.CALL, KidTablet.MIRROR -> openForKid(intent)
             Intent.ACTION_SEND -> openShared(intent)
             Intent.ACTION_MAIN -> returnHome = store.rules.kid // a child that opened the app itself also ends where it came from
-            Missed.CALL_BACK -> intent.getStringExtra(Missed.CALL_BACK)?.let {
+            Missed.CALL_BACK -> intent.getStringExtra(Missed.CALL_BACK)?.takeIf { store.signed(intent) }?.let {
                 if (Ringing.quiet) want(JSONObject().put("type", "open").put("what", "callback").put("from", it))
             }
             null -> {
                 if (intent.getBooleanExtra(Ringing.FROM_ELSEWHERE, false)) returnHome = store.rules.kid
-                intent.getStringExtra(Mail.FROM)?.let {
+                intent.getStringExtra(Mail.FROM)?.takeIf { store.signed(intent) }?.let {
                     if (Ringing.inCall) return
                     returnHome = store.rules.kid
                     want(JSONObject().put("type", "open").put("what", "mail").put("from", it))
@@ -193,7 +197,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         connecting.visibility = TextView.VISIBLE
         timer.removeCallbacks(giveUpWanted)
         timer.postDelayed(giveUpWanted, OPEN_TIMEOUT_MS)
-        if (loadFailed) loadAgain() else sendWanted()
+        if (pageStuck) loadAgain() else sendWanted()
     }
 
     /** Also when the page says hello, see [Ringing.sendAnswer]. */
@@ -221,6 +225,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         Ringing.pageVisible(this, true)
         OngoingCall.sync(this, visible)
         Mail.seen(this)
+        sendApp() // somebody may be back from the settings
         Updates.look(this) { found, file -> update = found to file; offerUpdate(found) }
     }
 
@@ -229,9 +234,9 @@ class MainActivity : AppCompatActivity(), CallPage {
     /** Grown-ups are asked. In kids' mode it waits until nobody is looking, see [onStop]. */
     private fun offerUpdate(found: Update, asked: Boolean = false) {
         if (store.rules.kid && !asked) { if (!visible) installUnseen(); return }
-        if (!visible || !idle || isFinishing) return
+        if (!visible || !idle || isFinishing || updateQuestion?.isShowing == true) return
         if (!asked && System.currentTimeMillis() - store.updateDeclined in 0 until ASK_AGAIN_MS) return
-        AlertDialog.Builder(this)
+        updateQuestion = AlertDialog.Builder(this)
             .setMessage(getString(R.string.update_ready, found.versionName))
             .setPositiveButton(R.string.update_now) { _, _ ->
                 val (version, file) = update ?: return@setPositiveButton
@@ -249,7 +254,7 @@ class MainActivity : AppCompatActivity(), CallPage {
 
     private fun installUnseen() {
         val (version, file) = update ?: return
-        if (!store.rules.kid || !idle) return
+        if (!store.rules.kid || !idle || Updates.installing) return
         update = null
         if (Updates.mayTrySilently(Build.VERSION.SDK_INT, version.versionCode, store.updateNeedsYes)) Updates.install(this, version, file)
     }
@@ -290,10 +295,20 @@ class MainActivity : AppCompatActivity(), CallPage {
         AlertDialog.Builder(this)
             .setMessage(R.string.call_screen_why)
             .setPositiveButton(R.string.call_screen_open) { _, _ ->
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+                openFirst(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")), notificationSettings())
             }
             .setNegativeButton(R.string.not_now, null)
             .show()
+    }
+
+    private fun notificationSettings() =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+
+    private fun appSettings() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+
+    /** Some devices lack some of the settings pages. */
+    private fun openFirst(vararg pages: Intent) {
+        pages.any { runCatching { startActivity(it) }.isSuccess }
     }
 
     /** Kids' mode only. Low-memory editions of Android do not offer this; calls then come as a notification. */
@@ -326,7 +341,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         store.loginSecret = null
         Login.redeem(code, secret, web.settings.userAgentString) { signedIn ->
             if (isDestroyed) return@redeem
-            if (signedIn) web.loadUrl(Origins.START_URL)
+            if (signedIn) loadStart()
             else Toast.makeText(this, R.string.sign_in_failed, Toast.LENGTH_LONG).show()
         }
     }
@@ -341,7 +356,7 @@ class MainActivity : AppCompatActivity(), CallPage {
 
     override fun leaveCall() {
         callOver()
-        web.loadUrl(Origins.START_URL)
+        loadStart()
     }
 
     /** Before the start page is there, which takes long on a bad network: calls must ring again at once. */
@@ -349,6 +364,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         store.callSince = 0
         if (!Ringing.inCall) return
         Ringing.inCall = false
+        loadSince = SystemClock.elapsedRealtime()
         Reports.note("call over")
         overLockScreen(false)
         OngoingCall.sync(this, visible)
@@ -358,8 +374,20 @@ class MainActivity : AppCompatActivity(), CallPage {
     /** Always the start page: a call's address is good for one time only. */
     private fun loadAgain() {
         timer.removeCallbacks(tryAgain)
+        loadStart()
+    }
+
+    private fun loadStart() {
+        loadSince = SystemClock.elapsedRealtime()
         web.loadUrl(Origins.START_URL)
     }
+
+    /**
+     * Not loaded, or loaded but never started, so that it would not hear what it is told. Only for when somebody wants
+     * something: a page showing a pairing code does not say hello either and must stay.
+     */
+    private val pageStuck get() =
+        loadFailed || !Ringing.inCall && toPage == null && SystemClock.elapsedRealtime() - loadSince > STUCK_MS
 
     override fun showOverLockScreen() = startConnecting()
 
@@ -412,10 +440,7 @@ class MainActivity : AppCompatActivity(), CallPage {
                     else Ringing.pageStopped(this)
                 "hello" -> {
                     toPage = reply
-                    send(
-                        JSONObject().put("type", "app").put("version", Reports.versionName(this)).put("save", Saving.possible)
-                            .put("notify", NotificationManagerCompat.from(this).areNotificationsEnabled()),
-                    )
+                    sendApp()
                     sendDevice()
                     if (store.missed.isNotEmpty()) send(Missed.message(store))
                     Reports.send()
@@ -438,6 +463,10 @@ class MainActivity : AppCompatActivity(), CallPage {
                 "call-over" -> callOver()
                 "missed-seen" -> Missed.seen(this, data.optString("from"))
                 "check-update" -> lookNow()
+                "open-settings" -> when (data.optString("what")) {
+                    "app" -> openFirst(appSettings())
+                    "notifications" -> openFirst(notificationSettings(), appSettings())
+                }
                 "save" -> saving.begin(data.optString("name"), data.optString("mime"), data.optLong("size"), ::saved)
                 "save-part" -> saving.part(data.optString("data"), ::saved)
                 "kid-state" -> { KidTablet.page = data.optString("state", "idle"); KidTablet.changed(this) }
@@ -448,12 +477,19 @@ class MainActivity : AppCompatActivity(), CallPage {
                 "signed-out" -> {
                     store.forgetAccount()
                     Missed.forget(this)
+                    // The page cannot delete the device pass, and without a network the bridge has not revoked it.
+                    CookieManager.getInstance().run { removeAllCookies(null); flush() }
                     if (hasPush()) FirebaseMessaging.getInstance().deleteToken()
                 }
             }
         }
         WebViewCompat.addDocumentStartJavaScript(view, WATCH_CARD, origin)
     }
+
+    private fun sendApp() = send(
+        JSONObject().put("type", "app").put("version", Reports.versionName(this)).put("save", Saving.possible)
+            .put("notify", NotificationManagerCompat.from(this).areNotificationsEnabled()).put("settings", true),
+    )
 
     private fun saved(ok: Boolean) = send(JSONObject().put("type", "saved").put("ok", ok))
 
@@ -527,8 +563,10 @@ class MainActivity : AppCompatActivity(), CallPage {
     }
 
     private inner class Pages : WebViewClient() {
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            if (Shared.isAddress(request.url)) shared?.answer(contentResolver, request.url) ?: Shared.gone() else null
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (request.isForMainFrame) serverFailed = false // a new load
+            return if (Shared.isAddress(request.url)) shared?.answer(contentResolver, request.url) ?: Shared.gone() else null
+        }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (Origins.staysInApp(request.url.toString())) return false
@@ -548,12 +586,13 @@ class MainActivity : AppCompatActivity(), CallPage {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             saving.abort()
-            loadFailed = false
+            loadFailed = serverFailed
+            loadSince = SystemClock.elapsedRealtime()
             toPage = null
             pageHasLayers = false
             Ringing.pageLeft(this@MainActivity)
             val wasInCall = Ringing.inCall
-            Ringing.inCall = url != null && Origins.isCall(url)
+            Ringing.inCall = url != null && Origins.isCall(url) && !loadFailed
             if (Ringing.inCall != wasInCall) {
                 store.callSince = if (Ringing.inCall) System.currentTimeMillis() else 0
                 Reports.note(if (Ringing.inCall) "call page" else "call page left")
@@ -566,16 +605,23 @@ class MainActivity : AppCompatActivity(), CallPage {
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) {
-                loadFailed = true
-                callOver()
-                // An answered call waits for the network as long as its cover does.
-                if (Ringing.answered == null) stopConnecting()
-                timer.removeCallbacks(tryAgain)
-                timer.postDelayed(tryAgain, TRY_AGAIN_MS)
-                offline.visibility = LinearLayout.VISIBLE
-                if (wanted != null) leaveForHome("unanswered")
-            }
+            if (request.isForMainFrame) notLoaded()
+        }
+
+        /** The bridge or the way to it is restarting. */
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame && response.statusCode >= 500) { serverFailed = true; notLoaded() }
+        }
+
+        private fun notLoaded() {
+            loadFailed = true
+            callOver()
+            // An answered call waits for the network as long as its cover does.
+            if (Ringing.answered == null) stopConnecting()
+            timer.removeCallbacks(tryAgain)
+            timer.postDelayed(tryAgain, TRY_AGAIN_MS)
+            offline.visibility = LinearLayout.VISIBLE
+            if (wanted != null) leaveForHome("unanswered")
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -625,6 +671,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         const val OPEN_TIMEOUT_MS = 20_000L
         const val ASK_AGAIN_MS = 24 * 3600 * 1000L
         const val TRY_AGAIN_MS = 5_000L
+        const val STUCK_MS = 20_000L // the page itself gives up signing in after 15 s
         const val HUNG_MS = 20_000L
         const val INSTALL_DELAY_MS = 5_000L // not between two screens of the same visit
 

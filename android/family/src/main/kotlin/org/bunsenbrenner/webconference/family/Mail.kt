@@ -29,7 +29,7 @@ object Mail {
         )
         val open = PendingIntent.getActivity(
             context, from.hashCode(),
-            Intent(context, MainActivity::class.java)
+            FamilyStore(context).sign(Intent(context, MainActivity::class.java))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(FROM, from),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

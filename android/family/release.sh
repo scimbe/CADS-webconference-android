@@ -15,4 +15,5 @@ mkdir -p "$out"
 cp build/outputs/apk/release/family-release.apk "$out/$file"
 sha=$(shasum -a 256 "$out/$file" | cut -d' ' -f1)
 printf '{"versionCode":%s,"versionName":"%s","file":"%s","sha256":"%s"}\n' "$code" "$name" "$file" "$sha" > "$out/latest.json"
+chmod a+r "$out/$file" "$out/latest.json" # the web server has no right to read private files
 cat "$out/latest.json"

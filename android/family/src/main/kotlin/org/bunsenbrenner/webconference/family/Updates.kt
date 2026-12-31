@@ -48,7 +48,9 @@ object Updates {
     var askUser: ((Intent) -> Unit)? = null
 
     private var busy = false
-    private val waiting = mutableListOf<(String) -> Unit>()
+    private val waiting = mutableListOf<Pair<(String) -> Unit, (Update, File) -> Unit>>()
+    /** Android has a version to install and has not answered yet. A second silent try would throw the first away. */
+    var installing = false
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /**
@@ -60,20 +62,23 @@ object Updates {
         val store = FamilyStore(app)
         val time = System.currentTimeMillis()
         if (!now && time - store.lookedForUpdate in 0 until EVERY_MS) return
-        if (busy) { if (now) waiting += say; return }
+        if (busy) { if (now) waiting += say to ready; return }
         busy = true
-        waiting += say
+        waiting += say to ready
         thread {
             val found = runCatching {
                 val update = Update.parse(open("latest.json") { it.readBytes().decodeToString() }, installed(app))
-                update?.let { main.post { waiting.forEach { say -> say("loading") } }; it to fetch(app, it) }
+                update?.let { main.post { waiting.forEach { (say) -> say("loading") } }; it to fetch(app, it) }
             }
             main.post {
                 busy = false
                 found.onFailure { Log.w(TAG, "no update check: ${it.message}") } // offline: next start tries again
                 val answer = found.fold({ if (it == null) "current" else "ready" }, { "failed" })
-                waiting.toList().also { waiting.clear() }.forEach { it(answer) }
-                found.onSuccess { store.lookedForUpdate = time; it?.let { (update, file) -> ready(update, file) } }
+                found.onSuccess { store.lookedForUpdate = time }
+                waiting.toList().also { waiting.clear() }.forEach { (say, ready) ->
+                    say(answer)
+                    found.getOrNull()?.let { (update, file) -> ready(update, file) }
+                }
             }
         }
     }
@@ -136,6 +141,7 @@ object Updates {
     /** Silent if Android allows it, otherwise it asks (see [askUser]). */
     fun install(context: Context, update: Update, file: File) {
         val app = context.applicationContext
+        installing = true
         runCatching {
             val installer = app.packageManager.packageInstaller
             installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
@@ -153,7 +159,7 @@ object Updates {
                 val answer = PendingIntent.getBroadcast(app, id, Intent(app, UpdateReceiver::class.java).putExtra(UpdateReceiver.VERSION, update.versionCode), flags)
                 session.commit(answer.intentSender)
             }
-        }.onFailure { Log.w(TAG, "update not installed", it); report(app, update.versionCode, it.toString()) }
+        }.onFailure { installing = false; Log.w(TAG, "update not installed", it); report(app, update.versionCode, it.toString()) }
     }
 }
 
@@ -168,6 +174,7 @@ private fun report(context: Context, version: Int, what: String) {
 class UpdateReceiver : BroadcastReceiver() {
     @Suppress("DEPRECATION")
     override fun onReceive(context: Context, intent: Intent) {
+        Updates.installing = false
         val version = intent.getIntExtra(VERSION, 0)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -193,7 +200,7 @@ class UpdateJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Updates.look(this, now = true, say = { if (it != "loading" && it != "ready") jobFinished(params, false) }) { found, file ->
             val may = Updates.mayTrySilently(Build.VERSION.SDK_INT, found.versionCode, FamilyStore(this).updateNeedsYes)
-            if (may && Ringing.quiet && !Ringing.pageVisible) Updates.install(this, found, file) // ends this process
+            if (may && !Updates.installing && Ringing.quiet && !Ringing.pageVisible) Updates.install(this, found, file) // ends this process
             jobFinished(params, false)
         }
         return true

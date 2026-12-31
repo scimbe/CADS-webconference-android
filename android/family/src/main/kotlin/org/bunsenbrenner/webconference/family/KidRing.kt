@@ -11,7 +11,7 @@ import android.net.Uri
  * own, because tablets without a phone may have no ringtone at all, and at full volume, which is put back afterwards.
  */
 object KidRing {
-    const val CHANNEL = "incoming_calls_kid"
+    const val CHANNEL = "incoming_calls_kid_2"
     val use: AudioAttributes by lazy {
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     }
@@ -22,7 +22,9 @@ object KidRing {
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, 26 /* TYPE_BLE_HEADSET, API 31 */,
     )
 
-    fun tone(context: Context): Uri = Uri.parse("android.resource://${context.packageName}/${R.raw.kid_ring}")
+    /** By name: the channel keeps this address for good, and the number of a resource may change with every build. */
+    fun tone(context: Context): Uri =
+        Uri.parse("android.resource://${context.packageName}/raw/${context.resources.getResourceEntryName(R.raw.kid_ring)}")
 
     /** Not at full volume into a child's ears. */
     fun level(max: Int, onTheEars: Boolean) = if (onTheEars) (max * 2 / 5).coerceAtLeast(1) else max

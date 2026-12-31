@@ -164,6 +164,8 @@ object Reports {
         Regex("\\b(grant|holderPriv|noisePriv|token|key|code)=[^&\\s\"]+", RegexOption.IGNORE_CASE) to "$1=<key>",
         Regex("\\b[0-9a-fA-F]{24,}\\b") to "<key>",
         Regex("\\b(\\d{1,3}\\.){3}\\d{1,3}\\b") to "<ip>",
+        // IPv6, whole or shortened. A time such as 12:34:56.789 has too few parts.
+        Regex("\\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\\b|\\b(?:[0-9a-f]{1,4}:)+:(?:[0-9a-f]{1,4}:?)*", RegexOption.IGNORE_CASE) to "<ip>",
     )
 
     fun mask(text: String) = MASKS.fold(text) { t, (what, by) -> what.replace(t, by) }

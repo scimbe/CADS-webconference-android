@@ -31,6 +31,10 @@ import org.json.JSONObject
 data class RingingCall(val id: String, val channel: String?, val name: String, val until: Long, val from: String = "") {
     val remaining get() = until - SystemClock.elapsedRealtime()
 
+    /** For the bridge. [unanswered]: nobody turned it down, so it counts as a missed call. */
+    fun declined(unanswered: Boolean): JSONObject =
+        JSONObject().put("channel", channel).apply { if (unanswered) put("unanswered", true) }
+
     fun into(intent: Intent): Intent =
         intent.putExtra("id", id).putExtra("channel", channel).putExtra("name", name).putExtra("until", until)
             .putExtra("from", from)
@@ -90,7 +94,9 @@ object Ringing {
     private var player: MediaPlayer? = null
     var pageVisible = false
         private set
-    private var pageRinging = false
+    /** What the page's own ringing card shows. */
+    private var pageCall: RingingCall? = null
+    private val pageRinging get() = pageCall != null
     private var answer: RingingCall? = null
     private var answerUntil = 0L
 
@@ -113,7 +119,7 @@ object Ringing {
             inCall = false
             page?.leaveCall()
         }
-        if (inCall) { decline(call); return }
+        if (inCall) { decline(call, unanswered = true); return }
         if (pageVisible) {
             if (pageRinging) return
             if (!pageHadItsChance) {
@@ -126,17 +132,21 @@ object Ringing {
 
     fun pushOver(context: Context, callId: String) {
         remember(callId)
-        if (shown?.id == callId) hide(context)
+        if (shown?.id == callId) { hide(context); return }
+        // Android may have ended the process that rang; its notification, volume and call screen are still there.
+        NotificationManagerCompat.from(context).cancel(callId, NOTIFICATION)
+        if (!rings && ringing(context).none { it.tag != callId }) { KidRing.restore(context); onOver?.invoke() }
     }
 
     fun pageRings(context: Context, name: String, from: String) {
         if (answered != null) return // the page is about to accept it by itself
-        pageRinging = true
+        val call = RingingCall(RingingCall.FROM_PAGE, null, name, SystemClock.elapsedRealtime() + PAGE_CARD_MS, from)
+        pageCall = call
         if (pageVisible) {
             hide(context)
             ringInApp(context)
         } else if (shown == null) {
-            show(context, RingingCall(RingingCall.FROM_PAGE, null, name, SystemClock.elapsedRealtime() + PAGE_CARD_MS, from))
+            show(context, call)
         }
         KidTablet.changed(context)
     }
@@ -144,20 +154,23 @@ object Ringing {
     /** The page's card closed: answered, declined, cancelled or timed out. */
     fun pageStopped(context: Context) {
         if (!pageRinging) return
-        pageRinging = false
+        pageCall = null
         hide(context)
     }
 
     /** The page is (re)loading. That says nothing about a call that only a push has announced so far. */
     fun pageLeft(context: Context) {
-        pageRinging = false
+        pageCall = null
         silence(context)
         if (shown?.id == RingingCall.FROM_PAGE) hide(context)
     }
 
     fun pageVisible(context: Context, visible: Boolean) {
         pageVisible = visible
-        if (visible && pageRinging) { hide(context); ringInApp(context) }
+        val call = pageCall ?: return
+        if (visible) { hide(context); ringInApp(context) }
+        // Left while it rings: the page's buttons are out of reach. If nothing can be shown, the tone at least goes on.
+        else if (call.remaining > 0 && mayShow(context)) { silence(context); show(context, call) }
     }
 
     fun accept(context: Context, call: RingingCall) {
@@ -189,11 +202,11 @@ object Ringing {
         hide(context)
         if (call.id == RingingCall.FROM_PAGE) { page?.click("btn-decline"); done(); return }
         page?.send(JSONObject().put("type", "dismiss").put("channel", call.channel))
-        decline(call, done)
+        decline(call, done = done)
     }
 
     /** Tells the caller right away. With an expired login this fails and the caller rings until the call times out. */
-    fun decline(call: RingingCall, done: () -> Unit = {}) {
+    fun decline(call: RingingCall, unanswered: Boolean = false, done: () -> Unit = {}) {
         val cookie = CookieManager.getInstance().getCookie(Origins.START_URL)
         thread {
             runCatching {
@@ -204,7 +217,7 @@ object Ringing {
                 http.doOutput = true
                 http.setRequestProperty("Content-Type", "application/json")
                 http.setRequestProperty("Cookie", cookie.orEmpty())
-                http.outputStream.use { it.write(JSONObject().put("channel", call.channel).toString().toByteArray()) }
+                http.outputStream.use { it.write(call.declined(unanswered).toString().toByteArray()) }
                 http.responseCode
                 http.disconnect()
             }
@@ -218,10 +231,26 @@ object Ringing {
         if (over.size > REMEMBERED_CALLS) over.removeAt(0)
     }
 
+    /** Also those of an earlier process. The tag is the call's id. */
+    private fun ringing(context: Context) =
+        context.getSystemService(NotificationManager::class.java).activeNotifications.filter { it.id == NOTIFICATION }
+
+    private fun clear(context: Context) {
+        val manager = NotificationManagerCompat.from(context)
+        shown?.let { manager.cancel(it.id, NOTIFICATION) } // one just posted may not be listed yet
+        ringing(context).forEach { manager.cancel(it.tag, NOTIFICATION) }
+    }
+
+    private fun mayShow(context: Context): Boolean {
+        val manager = NotificationManagerCompat.from(context)
+        val channel = manager.getNotificationChannel(if (FamilyStore(context).rules.kid) KidRing.CHANNEL else CHANNEL)
+        return manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     private fun hide(context: Context) {
+        clear(context)
         shown = null
         silence(context)
-        NotificationManagerCompat.from(context).cancel(NOTIFICATION)
         onOver?.invoke()
         KidTablet.changed(context)
     }
@@ -236,6 +265,7 @@ object Ringing {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
+        if (shown?.id != call.id) clear(context)
         shown = call
         val kid = FamilyStore(context).rules.kid
         createChannel(context, kid)
@@ -263,11 +293,11 @@ object Ringing {
             .build()
         // The system repeats the ringtone until the notification goes away, even if this process is frozen or killed.
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
-        NotificationManagerCompat.from(context).notify(NOTIFICATION, notification)
+        NotificationManagerCompat.from(context).notify(call.id, NOTIFICATION, notification)
         KidTablet.changed(context)
         // On an unlocked device the system shows only a small notification, which a child does not understand.
         if (kid && Settings.canDrawOverlays(context)) context.startActivity(call.into(Intent(screen)))
-        main.postDelayed({ if (shown?.id == call.id && call.remaining <= 0) hide(context) }, call.remaining + 100)
+        main.postDelayed({ if (shown === call) hide(context) }, call.remaining + 100)
     }
 
     private fun activity(context: Context, code: Int, intent: Intent) = PendingIntent.getActivity(
@@ -279,6 +309,7 @@ object Ringing {
     private fun createChannel(context: Context, kid: Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.deleteNotificationChannel("incoming_calls") // silent channel of version 0.1.0
+        manager.deleteNotificationChannel("incoming_calls_kid") // until 0.6.4, see KidRing.tone
         manager.createNotificationChannel(
             NotificationChannel(
                 if (kid) KidRing.CHANNEL else CHANNEL,

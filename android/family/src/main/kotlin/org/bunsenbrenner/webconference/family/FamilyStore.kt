@@ -1,6 +1,7 @@
 package org.bunsenbrenner.webconference.family
 
 import android.content.Context
+import android.content.Intent
 import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.Base64
@@ -10,10 +11,16 @@ class FamilyStore(context: Context) {
     private val prefs = context.getSharedPreferences("family", Context.MODE_PRIVATE)
 
     /** Encrypts the bridge's pushes to this device. Created on first use. */
-    val pushKey: String
-        get() = prefs.getString("key", null) ?: Base64.getEncoder()
-            .encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
-            .also { prefs.edit().putString("key", it).apply() }
+    val pushKey get() = secret("key")
+
+    /** Marks an intent as this app's own: [MainActivity] is exported, and before Android 13 any app can send it anything. */
+    fun sign(intent: Intent): Intent = intent.putExtra(OWN, secret(OWN))
+
+    fun signed(intent: Intent) = intent.getStringExtra(OWN) == secret(OWN)
+
+    private fun secret(name: String): String = prefs.getString(name, null) ?: Base64.getEncoder()
+        .encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
+        .also { prefs.edit().putString(name, it).apply() }
 
     var rulesJson: String?
         get() = prefs.getString("rules", null)
@@ -74,4 +81,6 @@ class FamilyStore(context: Context) {
 
     /** On sign-out: the next account gets a new key, so late pushes for this one can no longer be read. */
     fun forgetAccount() = prefs.edit().remove("key").remove("rules").remove("missed").apply()
+
+    private companion object { const val OWN = "own" }
 }

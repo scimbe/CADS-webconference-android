@@ -66,6 +66,13 @@ class CallPushTest {
         assertTrue("nothing stored yet", CallRules(null).mayRing("mama@example.com"))
     }
 
+    @Test fun onlyACallNobodyTurnedDownCountsAsMissed() {
+        val call = RingingCall("id-1", "c1", "Mama", 0)
+        assertEquals("""{"channel":"c1"}""", call.declined(unanswered = false).toString())
+        assertTrue(call.declined(unanswered = true).getBoolean("unanswered"))
+        assertEquals("c1", call.declined(unanswered = true).getString("channel"))
+    }
+
     @Test fun ringsAloudButNotIntoAChildsEars() {
         assertEquals(15, KidRing.level(15, onTheEars = false))
         assertEquals(6, KidRing.level(15, onTheEars = true))
