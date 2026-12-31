@@ -2,7 +2,17 @@
 <resources>
     <string name="app_name">Familienruf</string>
     <string name="channel_calls">Eingehende Anrufe</string>
+    <string name="channel_calls_kid">Eingehende Anrufe (Kindermodus, immer laut)</string>
     <string name="incoming_title">Videoanruf</string>
+    <string name="channel_ongoing">Laufender Anruf</string>
+    <string name="ongoing_title">Videoanruf läuft</string>
+    <string name="ongoing_back">Antippen, um zum Anruf zurückzukehren</string>
+    <string name="channel_messages">Nachrichten</string>
+    <string name="channel_missed">Verpasste Anrufe</string>
+    <string name="missed_title">Verpasster Anruf von %1$s</string>
+    <string name="missed_text">Antippen, um zurückzurufen</string>
+    <string name="new_message">Neue Nachricht</string>
+    <string name="share_failed">Das lässt sich nicht verschicken.</string>
     <string name="accept">Annehmen</string>
     <string name="decline">Ablehnen</string>
     <string name="connecting">Verbinde …</string>

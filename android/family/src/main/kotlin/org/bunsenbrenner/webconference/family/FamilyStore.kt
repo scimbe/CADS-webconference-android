@@ -1,6 +1,7 @@
 package org.bunsenbrenner.webconference.family
 
 import android.content.Context
+import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -32,11 +33,35 @@ class FamilyStore(context: Context) {
         get() = prefs.getLong("lookedForUpdate", 0)
         set(value) = prefs.edit().putLong("lookedForUpdate", value).apply()
 
+    /** When somebody last said "not now", so that opening the app does not ask every time. */
+    var updateDeclined: Long
+        get() = prefs.getLong("updateDeclined", 0)
+        set(value) = prefs.edit().putLong("updateDeclined", value).apply()
+
+    /** Missed calls nobody has seen yet, see [Missed]: address to time. */
+    var missed: Map<String, Long>
+        get() = runCatching { JSONObject(prefs.getString("missed", null) ?: "{}").run { keys().asSequence().associateWith(::getLong) } }.getOrDefault(emptyMap())
+        set(value) = prefs.edit().putString("missed", JSONObject(value).toString()).apply()
+
+    /** Start of the running call, 0 outside one. Still set at the next start if the app was gone in the middle, see [Reports]. */
+    var callSince: Long
+        get() = prefs.getLong("callSince", 0)
+        set(value) = prefs.edit().putLong("callSince", value).apply()
+
+    var sawExitsUntil: Long
+        get() = prefs.getLong("sawExitsUntil", 0)
+        set(value) = prefs.edit().putLong("sawExitsUntil", value).apply()
+
+    /** Alarm volume from before the ringing, see [KidRing]; -1: nothing to put back. */
+    var volumeBefore: Int
+        get() = prefs.getInt("volumeBefore", -1)
+        set(value) = prefs.edit().putInt("volumeBefore", value).apply()
+
     /** Between opening the browser to sign in and its answer, which may find the app restarted. */
     var loginSecret: String?
         get() = prefs.getString("loginSecret", null)
         set(value) = prefs.edit().putString("loginSecret", value).apply()
 
     /** On sign-out: the next account gets a new key, so late pushes for this one can no longer be read. */
-    fun forgetAccount() = prefs.edit().remove("key").remove("rules").apply()
+    fun forgetAccount() = prefs.edit().remove("key").remove("rules").remove("missed").apply()
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 
 /**
  * Kids' mode on a tablet whose own home page (Home Assistant) stays in charge: that page starts a call or the mirror
@@ -21,8 +22,13 @@ object KidTablet {
     /** What the web page is doing by itself: "calling", "mirror" or "idle". */
     var page = "idle"
 
+    private val REPEAT = Any()
     private val main = Handler(Looper.getMainLooper())
-    private var told = "idle"
+    private const val START_MS = 2_000L // a push that started the app gets its chance to ring first
+    private const val REPEAT_MS = 60_000L
+
+    /** Null until this process has said something: the home page may still believe what the last one said. */
+    private var told: String? = null
     private var result: String? = null
     private var tell: Runnable? = null
 
@@ -32,21 +38,41 @@ object KidTablet {
         else -> page
     }
 
+    fun started(context: Context) = tellIn(START_MS, context.applicationContext)
+
     /** Never says who calls. Only the home page's app gets it. */
     fun changed(context: Context, result: String? = null) {
         val app = context.applicationContext
         if (result != null) this.result = result
+        tellIn(SETTLE_MS, app)
+    }
+
+    private fun tellIn(delay: Long, app: Context) {
         tell?.let(main::removeCallbacks)
         tell = Runnable {
             val now = state
             val why = this.result
             if (now == "idle") this.result = null
             if (now == told && (why == null || now != "idle")) return@Runnable
-            if (!FamilyStore(app).rules.kid && now != "idle") return@Runnable
+            // Without kids' mode the home page only hears that what it was told before is over.
+            if (!FamilyStore(app).rules.kid && (now != "idle" || told == null || told == "idle")) return@Runnable
             told = now
-            val message = Intent(STATE).setPackage(HOME_PAGE).putExtra("state", now)
-            if (now == "idle" && why != null) message.putExtra("result", why)
-            app.sendBroadcast(message)
-        }.also { main.postDelayed(it, SETTLE_MS) }
+            say(app, now, why)
+            main.removeCallbacksAndMessages(REPEAT)
+            if (now != "idle") repeat(app, now)
+        }.also { main.postDelayed(it, delay) }
+    }
+
+    /** Every minute, so that the home page can tell a long call from an app that is gone. */
+    private fun repeat(app: Context, last: String) {
+        main.postAtTime({
+            if (state == last && told == last) { say(app, last, null); repeat(app, last) }
+        }, REPEAT, SystemClock.uptimeMillis() + REPEAT_MS)
+    }
+
+    private fun say(app: Context, now: String, why: String?) {
+        val message = Intent(STATE).setPackage(HOME_PAGE).putExtra("state", now)
+        if (now == "idle" && why != null) message.putExtra("result", why)
+        app.sendBroadcast(message)
     }
 }

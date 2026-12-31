@@ -10,7 +10,9 @@ import org.json.JSONObject
 /** What the bridge sends when somebody calls (bridge/push.js in CADS-webconference-demo). */
 sealed interface CallPush {
     data class Incoming(val callId: String, val channel: String, val from: String) : CallPush
-    data class Over(val callId: String) : CallPush
+    /** [missedFrom] is set if nobody answered: neither taken nor turned down. */
+    data class Over(val callId: String, val missedFrom: String? = null, val at: Long = 0) : CallPush
+    data class Mail(val from: String) : CallPush
 
     companion object {
         private const val IV_BYTES = 12
@@ -29,7 +31,10 @@ sealed interface CallPush {
             val json = JSONObject(String(cipher.doFinal(raw, IV_BYTES, raw.size - IV_BYTES)))
             when (json.getString("type")) {
                 "call" -> Incoming(json.getString("callId"), json.getString("channel"), json.getString("from"))
-                "end" -> Over(json.getString("callId"))
+                "mail" -> Mail(json.getString("from"))
+                "end" ->
+                    if (json.optBoolean("missed")) Over(json.getString("callId"), json.getString("from"), json.getLong("at"))
+                    else Over(json.getString("callId"))
                 else -> null
             }
         }.getOrNull()

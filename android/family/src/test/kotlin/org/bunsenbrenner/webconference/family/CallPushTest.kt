@@ -16,6 +16,26 @@ class CallPushTest {
         assertEquals(CallPush.Incoming("id-1", "c".repeat(64), "mama@example.com"), CallPush.decode(blob, key))
     }
 
+    @Test fun readsThatAMessageArrived() {
+        assertEquals(CallPush.Mail("mama@example.com"), CallPush.decode("CQkJCQkJCQkJCQkJXKfw7c6V41uCD6pRisiP/bLCDJ4W1NWtDsMn5rAMYBejiYLtgT1HMgKydmiCT06IBp8R6/2WYDPB", key))
+    }
+
+    @Test fun tellsMissedCallsFromEndedOnes() {
+        assertEquals(
+            CallPush.Over("id-1", "mama@example.com", 1767200000000),
+            CallPush.decode("CQkJCQkJCQkJCQkJXKfw7c6V41uCB6VcxMaBvLXcD7pQzM3iBsprl/dYIxe6lpSmhnAQZA3GwDpmUpG7EXaktn/1wy8lCnn2O2YW60Ic52OrCs7CrMLzRYjfs8ct2fsmmzf0jQDdfLJIzOODKSZTACqOFnsA", key),
+        )
+        assertEquals(CallPush.Over("id-1"), CallPush.decode("CQkJCQkJCQkJCQkJXKfw7c6V41uCB6VcxMaBvLXcD7pQzM3iBsprl/cJsBJBf+YYMIoRCFHN1jw7hA==", key))
+    }
+
+    @Test fun takesOnlyPicturesAndVideosFromOtherApps() {
+        assertTrue(Shared.mayBeShared("content", "image/jpeg"))
+        assertTrue(Shared.mayBeShared("content", "video/mp4"))
+        assertFalse("a path could name this app's own files", Shared.mayBeShared("file", "image/jpeg"))
+        assertFalse(Shared.mayBeShared("content", "text/html"))
+        assertFalse(Shared.mayBeShared("content", null))
+    }
+
     @Test fun ignoresForeignAndDamagedPushes() {
         assertNull(CallPush.decode(blob, "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg="))
         assertNull(CallPush.decode("A" + blob.drop(1), key))
@@ -44,6 +64,12 @@ class CallPushTest {
         assertEquals("Mama", strict.nameOf("mama@example.com"))
         assertEquals("opa@example.com", strict.nameOf("opa@example.com"))
         assertTrue("nothing stored yet", CallRules(null).mayRing("mama@example.com"))
+    }
+
+    @Test fun ringsAloudButNotIntoAChildsEars() {
+        assertEquals(15, KidRing.level(15, onTheEars = false))
+        assertEquals(6, KidRing.level(15, onTheEars = true))
+        assertEquals(1, KidRing.level(1, onTheEars = true))
     }
 
     @Test fun knowsKidsModeAndPhotos() {

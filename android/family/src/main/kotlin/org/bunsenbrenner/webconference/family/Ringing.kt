@@ -52,6 +52,7 @@ data class RingingCall(val id: String, val channel: String?, val name: String, v
 interface CallPage {
     fun send(message: JSONObject)
     fun click(buttonId: String)
+    fun leaveCall()
     fun showOverLockScreen()
 }
 
@@ -67,11 +68,19 @@ object Ringing {
     private const val NOTIFICATION = 1
     private const val PAGE_HEAD_START_MS = 4_000L
     private const val PAGE_CARD_MS = 45_000L // INCOMING_CARD_TIMEOUT_MS in the web client's dialer.js
+    private const val SAME_PERSON_MS = 15_000L
     private const val ANSWER_VALID_MS = 60_000L
     private const val REMEMBERED_CALLS = 20
 
     var page: CallPage? = null
     var inCall = false
+        set(value) {
+            if (value != field) { callStart = SystemClock.elapsedRealtime(); callWith = "" }
+            field = value
+        }
+    /** Who the running call is with, as far as the page has said, and since when it runs. */
+    var callWith = ""
+    private var callStart = 0L
     /** Closes the call screen when the ringing stops. */
     var onOver: (() -> Unit)? = null
 
@@ -79,12 +88,16 @@ object Ringing {
     private val over = ArrayDeque<String>()
     private var shown: RingingCall? = null
     private var player: MediaPlayer? = null
-    private var pageVisible = false
+    var pageVisible = false
+        private set
     private var pageRinging = false
     private var answer: RingingCall? = null
     private var answerUntil = 0L
 
     val rings get() = shown != null || pageRinging
+
+    /** Nothing that an update would interrupt. */
+    val quiet get() = !inCall && !rings && answered == null && KidTablet.page == "idle"
 
     /** The call the user just answered and the page has not joined yet. */
     val answered get() = answer?.takeIf { SystemClock.elapsedRealtime() < answerUntil }
@@ -92,6 +105,14 @@ object Ringing {
     fun push(context: Context, call: RingingCall, pageHadItsChance: Boolean = false) {
         if (call.id in over || call.remaining <= 0 || answered?.channel == call.channel) return
         // Harmless if this is a late push for the very call we are in: the bridge ignores declines after the answer.
+        if (inCall && call.from.isNotEmpty() && call.from.equals(callWith, ignoreCase = true) &&
+            SystemClock.elapsedRealtime() - callStart > SAME_PERSON_MS
+        ) {
+            // Whoever is calling is no longer in this call, only this device has not noticed yet.
+            Reports.add("call-replaced", "the same person calls again after ${(SystemClock.elapsedRealtime() - callStart) / 1000} s")
+            inCall = false
+            page?.leaveCall()
+        }
         if (inCall) { decline(call); return }
         if (pageVisible) {
             if (pageRinging) return
@@ -130,7 +151,7 @@ object Ringing {
     /** The page is (re)loading. That says nothing about a call that only a push has announced so far. */
     fun pageLeft(context: Context) {
         pageRinging = false
-        silence()
+        silence(context)
         if (shown?.id == RingingCall.FROM_PAGE) hide(context)
     }
 
@@ -199,15 +220,16 @@ object Ringing {
 
     private fun hide(context: Context) {
         shown = null
-        silence()
+        silence(context)
         NotificationManagerCompat.from(context).cancel(NOTIFICATION)
         onOver?.invoke()
         KidTablet.changed(context)
     }
 
-    private fun silence() {
+    private fun silence(context: Context) {
         player?.run { runCatching { stop() }; release() }
         player = null
+        if (shown == null) KidRing.restore(context)
     }
 
     private fun show(context: Context, call: RingingCall) {
@@ -215,7 +237,9 @@ object Ringing {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         shown = call
-        createChannel(context)
+        val kid = FamilyStore(context).rules.kid
+        createChannel(context, kid)
+        if (kid) KidRing.louder(context)
         val screen = Intent(context, IncomingCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val open = activity(context, 0, call.into(Intent(screen)))
         val accept = activity(context, 1, call.into(Intent(screen)).putExtra(IncomingCallActivity.ACCEPT, true))
@@ -224,7 +248,7 @@ object Ringing {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val caller = Person.Builder().setName(call.name).setImportant(true).build()
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        val notification = NotificationCompat.Builder(context, if (kid) KidRing.CHANNEL else CHANNEL)
             .setSmallIcon(R.drawable.ic_call)
             .setContentTitle(call.name)
             .setContentText(context.getString(R.string.incoming_title))
@@ -242,7 +266,7 @@ object Ringing {
         NotificationManagerCompat.from(context).notify(NOTIFICATION, notification)
         KidTablet.changed(context)
         // On an unlocked device the system shows only a small notification, which a child does not understand.
-        if (Settings.canDrawOverlays(context) && FamilyStore(context).rules.kid) context.startActivity(call.into(Intent(screen)))
+        if (kid && Settings.canDrawOverlays(context)) context.startActivity(call.into(Intent(screen)))
         main.postDelayed({ if (shown?.id == call.id && call.remaining <= 0) hide(context) }, call.remaining + 100)
     }
 
@@ -252,12 +276,16 @@ object Ringing {
 
     private val ringtoneUse = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
 
-    private fun createChannel(context: Context) {
+    private fun createChannel(context: Context, kid: Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.deleteNotificationChannel("incoming_calls") // silent channel of version 0.1.0
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.channel_calls), NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), ringtoneUse)
+            NotificationChannel(
+                if (kid) KidRing.CHANNEL else CHANNEL,
+                context.getString(if (kid) R.string.channel_calls_kid else R.string.channel_calls), NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                if (kid) setSound(KidRing.tone(context), KidRing.use)
+                else setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), ringtoneUse)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 1000, 1000)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -267,15 +295,21 @@ object Ringing {
 
     private fun ringInApp(context: Context) {
         if (player != null) return
-        player = runCatching {
-            MediaPlayer().apply {
-                setAudioAttributes(ringtoneUse)
-                setDataSource(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
-                isLooping = true
-                prepare()
-                start()
-            }
-        }.getOrNull()
+        val kid = FamilyStore(context).rules.kid
+        if (kid) KidRing.louder(context)
+        // A device may have no ringtone set, or one it cannot play.
+        val tones = listOfNotNull(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE).takeUnless { kid }, KidRing.tone(context))
+        player = tones.firstNotNullOfOrNull { tone ->
+            val next = MediaPlayer()
+            runCatching {
+                next.setAudioAttributes(if (kid) KidRing.use else ringtoneUse)
+                next.setDataSource(context, tone)
+                next.isLooping = true
+                next.prepare()
+                next.start()
+                next
+            }.onFailure { next.release() }.getOrNull()
+        }
     }
 }
 

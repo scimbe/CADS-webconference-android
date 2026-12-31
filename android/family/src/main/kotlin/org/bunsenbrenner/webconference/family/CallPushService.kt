@@ -21,7 +21,11 @@ class CallPushService : FirebaseMessagingService() {
         Handler(Looper.getMainLooper()).post {
             try {
                 when (push) {
-                    is CallPush.Over -> Ringing.pushOver(applicationContext, push.callId)
+                    is CallPush.Mail -> Mail.arrived(applicationContext, push.from, store.rules)
+                    is CallPush.Over -> {
+                        Ringing.pushOver(applicationContext, push.callId)
+                        push.missedFrom?.let { Missed.arrived(applicationContext, it, push.at, store.rules) }
+                    }
                     is CallPush.Incoming -> ring(push, store.rules, System.currentTimeMillis() - message.sentTime)
                 }
             } finally {

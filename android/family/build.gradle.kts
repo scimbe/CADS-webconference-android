@@ -20,8 +20,8 @@ android {
         applicationId = "org.bunsenbrenner.webconference.family"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.5.1"
+        versionCode = 11
+        versionName = "0.6.3"
     }
 
     if (signing.exists()) {

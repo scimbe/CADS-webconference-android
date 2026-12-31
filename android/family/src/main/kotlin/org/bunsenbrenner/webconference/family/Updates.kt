@@ -1,7 +1,12 @@
 package org.bunsenbrenner.webconference.family
 
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -36,33 +41,41 @@ data class Update(val versionCode: Int, val versionName: String, val file: Strin
  */
 object Updates {
     private const val TAG = "Updates"
-    private const val EVERY_MS = 12 * 3600 * 1000L
+    private const val EVERY_MS = 15 * 60 * 1000L
     private const val MAX_BYTES = 60L * 1024 * 1024
 
     /** Set while somebody has just agreed to an update, so that Android's own question may come up. */
     var askUser: ((Intent) -> Unit)? = null
 
     private var busy = false
+    private val waiting = mutableListOf<(String) -> Unit>()
     private val main = Handler(Looper.getMainLooper())
 
-    /** Calls [ready] with a verified file if there is something newer. */
-    fun look(context: Context, ready: (Update, File) -> Unit) {
+    /**
+     * Calls [ready] with a verified file if there is something newer. [now]: somebody is waiting for the answer, or the
+     * background job. [say] hears "loading" and then "current", "ready" or "failed".
+     */
+    fun look(context: Context, now: Boolean = false, say: (String) -> Unit = {}, ready: (Update, File) -> Unit) {
         val app = context.applicationContext
         val store = FamilyStore(app)
-        val now = System.currentTimeMillis()
-        if (busy || now - store.lookedForUpdate in 0 until EVERY_MS) return
+        val time = System.currentTimeMillis()
+        if (!now && time - store.lookedForUpdate in 0 until EVERY_MS) return
+        if (busy) { if (now) waiting += say; return }
         busy = true
+        waiting += say
         thread {
             val found = runCatching {
                 val info = app.packageManager.getPackageInfo(app.packageName, 0)
                 val installed = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else @Suppress("DEPRECATION") info.versionCode
                 val update = Update.parse(open("latest.json") { it.readBytes().decodeToString() }, installed)
-                update?.let { it to fetch(app, it) }
+                update?.let { main.post { waiting.forEach { say -> say("loading") } }; it to fetch(app, it) }
             }
             main.post {
                 busy = false
                 found.onFailure { Log.w(TAG, "no update check: ${it.message}") } // offline: next start tries again
-                found.onSuccess { store.lookedForUpdate = now; it?.let { (update, file) -> ready(update, file) } }
+                val answer = found.fold({ if (it == null) "current" else "ready" }, { "failed" })
+                waiting.toList().also { waiting.clear() }.forEach { it(answer) }
+                found.onSuccess { store.lookedForUpdate = time; it?.let { (update, file) -> ready(update, file) } }
             }
         }
     }
@@ -111,6 +124,10 @@ object Updates {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    /** Android asks nobody: this app also installed the current version. */
+    fun silent(context: Context) = Build.VERSION.SDK_INT >= 31 &&
+        runCatching { context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName }.getOrNull() == context.packageName
+
     /** Silent if this app was also what installed the current version, otherwise Android asks (see [askUser]). */
     fun install(context: Context, file: File) {
         val app = context.applicationContext
@@ -146,5 +163,35 @@ class UpdateReceiver : BroadcastReceiver() {
             Log.w("Updates", "update refused ($status): ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
         }
         Updates.askUser = null
+    }
+}
+
+/** Looks a few times a day over Wi-Fi, for people who hardly open the app. Installs only what needs no question. */
+class UpdateJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        if (!Updates.silent(this)) return false
+        Updates.look(this, now = true, say = { if (it != "loading" && it != "ready") jobFinished(params, false) }) { _, file ->
+            if (Ringing.quiet && !Ringing.pageVisible) Updates.install(this, file) // ends this process
+            jobFinished(params, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters) = false
+
+    companion object {
+        private const val ID = 1
+        private const val EVERY_MS = 6 * 3600 * 1000L
+
+        fun plan(context: Context) {
+            val jobs = context.getSystemService(JobScheduler::class.java)
+            if (jobs.getPendingJob(ID) != null) return
+            runCatching {
+                jobs.schedule(
+                    JobInfo.Builder(ID, ComponentName(context, UpdateJob::class.java))
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED).setPeriodic(EVERY_MS).build(),
+                )
+            }.onFailure { Log.w("Updates", "no background check: ${it.message}") }
+        }
     }
 }

@@ -15,8 +15,9 @@ unlocked. Until then calls do not ring.
 ## Releases and updates
 
 `./release.sh <folder>` runs the tests, builds the signed app and writes it with its `latest.json` into the folder the web
-server offers as `/app/`. The app looks there at most twice a day, checks the SHA-256 and lets Android install it; Android
-refuses anything not signed with the same key. Raise `versionCode` for every release.
+server offers as `/app/`. The app looks there when it is opened (at most every 15 minutes), on "Check for updates" in the
+menu, and every six hours over Wi-Fi (`UpdateJob`, installs only what needs no question). It checks the SHA-256 and lets
+Android install it, never during a call; Android refuses anything not signed with the same key. Raise `versionCode` for every release.
 
 The key is in `~/.config/familienruf/` (`familienruf-release.p12`, `signing.properties`), not in git. Back it up: without
 it nobody can be updated any more, everybody would have to uninstall and sign in again.
@@ -32,8 +33,22 @@ Kids' mode is switched on in the web client. Only then another app, such as Home
 | --- | --- | --- |
 | start a call | activity action `org.bunsenbrenner.webconference.family.CALL` | `contact`: the start code shown in the contact's menu |
 | open the mirror | activity action `org.bunsenbrenner.webconference.family.MIRROR` | |
-| state, to `io.homeassistant.companion.android` | broadcast `org.bunsenbrenner.webconference.family.STATE` | `state`: `calling`, `ringing`, `in_call`, `mirror`, `idle`; with `idle` maybe `result`: `unanswered` |
+| send a picture or video | activity action `android.intent.action.SEND`, type `image/*` or `video/*` | `EXTRA_STREAM`: a `content://` address, with `FLAG_GRANT_READ_URI_PERMISSION`; one item, up to 60 MB. Also outside kids' mode |
+| state, to `io.homeassistant.companion.android` | broadcast `org.bunsenbrenner.webconference.family.STATE` | `state`: `calling`, `ringing`, `in_call`, `mirror`, `idle`; with `idle` maybe `result`: `unanswered`, or `missed` for a call nobody took (up to about 70 s after it rang, also if the state was `idle` already) |
 
-Afterwards the app goes to the background again. Over another app Android shows an incoming call only as a small
+The state is also sent once when the app's process starts, and every minute while it is not `idle`.
+
+In kids' mode calls always ring aloud (`KidRing.kt`): with a tone of the app's own, as an alarm, so a muted ringer does not
+matter, and at full alarm volume, which is put back afterwards; 40 % with headphones on. Only Android's "total silence"
+and a call channel somebody switched off keep it quiet.
+
+Afterwards the app goes to the background again, also when the child opened it by its icon. The list of people has a
+🏠 button for leaving without a call. Over another app Android shows an incoming call only as a small
 notification, unless the app may appear on top. Low-memory devices offer no setting for that, only
 `adb shell appops set org.bunsenbrenner.webconference.family SYSTEM_ALERT_WINDOW allow`.
+
+## Error reports
+
+After a crash, a frozen app or page, or a call during which the app went away, the app sends technical details to the
+bridge by itself (`Reports.kt`; the web client's part is `reports.js` there). Never what was said, written or shown;
+addresses and keys are masked. What cannot be sent waits for the next start, ten reports at most.
