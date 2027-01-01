@@ -261,6 +261,7 @@ object Ringing {
     private fun silence(context: Context) {
         player?.run { runCatching { stop() }; release() }
         player = null
+        Buzz.stop(context)
         if (shown == null) KidRing.restore(context)
     }
 
@@ -297,6 +298,7 @@ object Ringing {
         // The system repeats the ringtone until the notification goes away, even if this process is frozen or killed.
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
         NotificationManagerCompat.from(context).notify(call.id, NOTIFICATION, notification)
+        Buzz.start(context, call.remaining)
         KidTablet.changed(context)
         // On an unlocked device the system shows only a small notification, which a child does not understand.
         if (kid && Settings.canDrawOverlays(context)) context.startActivity(call.into(Intent(screen)))
@@ -329,6 +331,7 @@ object Ringing {
 
     private fun ringInApp(context: Context) {
         if (player != null) return
+        Buzz.start(context, pageCall?.remaining ?: 0)
         val kid = FamilyStore(context).rules.kid
         if (kid) KidRing.louder(context)
         // A device may have no ringtone set, or one it cannot play.

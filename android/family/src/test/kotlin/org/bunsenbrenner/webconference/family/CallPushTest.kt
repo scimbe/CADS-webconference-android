@@ -141,4 +141,16 @@ class CallPushTest {
     }
 
     private companion object { const val TAG = "0123456789abcdef0123456789abcdef" }
+
+    @Test fun `a ringing phone vibrates as long as it rings, and not for ever`() {
+        assertEquals(listOf(0L, 700L, 1_000L, 700L), Buzz.pattern(4_000).toList())
+        assertEquals(0, Buzz.pattern(-5).size)
+        assertTrue(Buzz.pattern(40_000).sum() in 30_000L..40_000L)
+        assertEquals(80, Buzz.pattern(3_600_000).size)
+    }
+
+    @Test fun `a call is made louder only if it is too quiet`() {
+        assertEquals(10, CallSound.louder(3, 15))
+        assertEquals(null, CallSound.louder(10, 15))
+    }
 }

@@ -29,12 +29,13 @@ object KidRing {
     /** Not at full volume into a child's ears. */
     fun level(max: Int, onTheEars: Boolean) = if (onTheEars) (max * 2 / 5).coerceAtLeast(1) else max
 
+    fun onTheEars(audio: AudioManager) = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in ON_THE_EARS }
+
     fun louder(context: Context) = with(context.getSystemService(AudioManager::class.java)) {
         val store = FamilyStore(context)
         // Kept on disk: if the process dies while it rings, the next start still knows the old volume.
         if (store.volumeBefore < 0) store.volumeBefore = getStreamVolume(STREAM)
-        val onTheEars = getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in ON_THE_EARS }
-        runCatching { setStreamVolume(STREAM, level(getStreamMaxVolume(STREAM), onTheEars), 0) }
+        runCatching { setStreamVolume(STREAM, level(getStreamMaxVolume(STREAM), onTheEars(this)), 0) }
         Unit
     }
 

@@ -245,7 +245,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         super.onStart()
         visible = true
         Ringing.pageVisible(this, true)
-        OngoingCall.sync(this, visible)
+        OngoingCall.sync(this, visible); CallSound.sync(this)
         Mail.seen(this)
         sendApp() // somebody may be back from the settings
         if (deviceToken.missing) sendDevice()
@@ -295,7 +295,7 @@ class MainActivity : AppCompatActivity(), CallPage {
     override fun onDestroy() {
         timer.removeCallbacksAndMessages(null)
         Ringing.pageLeft(this)
-        if (Ringing.page === this) { Ringing.page = null; Ringing.inCall = false; store.callSince = 0; KidTablet.page = "idle"; KidTablet.changed(this); OngoingCall.sync(this, false) }
+        if (Ringing.page === this) { Ringing.page = null; Ringing.inCall = false; store.callSince = 0; KidTablet.page = "idle"; KidTablet.changed(this); OngoingCall.sync(this, false); CallSound.sync(this) }
         saving.close()
         web.destroy()
         super.onDestroy()
@@ -405,7 +405,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         loadSince = SystemClock.elapsedRealtime()
         Reports.note("call over")
         overLockScreen(false)
-        OngoingCall.sync(this, visible)
+        OngoingCall.sync(this, visible); CallSound.sync(this)
         KidTablet.changed(this)
     }
 
@@ -652,7 +652,7 @@ class MainActivity : AppCompatActivity(), CallPage {
             if (wanted == null) KidTablet.page = "idle"
             if (Ringing.inCall) stopConnecting()
             else if (wasInCall) overLockScreen(false)
-            OngoingCall.sync(this@MainActivity, visible)
+            OngoingCall.sync(this@MainActivity, visible); CallSound.sync(this@MainActivity)
             KidTablet.changed(this@MainActivity)
         }
 
@@ -682,6 +682,10 @@ class MainActivity : AppCompatActivity(), CallPage {
     }
 
     private inner class Chrome : WebChromeClient() {
+        /** Without it Android draws a grey play symbol wherever a video has no picture yet. */
+        override fun getDefaultVideoPoster(): android.graphics.Bitmap =
+            android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+
         /** Figures about sound and filters (call-health.js there), for looking into a device over adb. Never who or what. */
         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
             val text = message.message()

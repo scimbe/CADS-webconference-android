@@ -16,7 +16,9 @@ import androidx.core.content.ContextCompat
 /** "Something new from Papa". What it is stays unknown here: only the web page can open it. */
 object Mail {
     const val FROM = "mailFrom"
-    private const val CHANNEL = "messages"
+    private const val CHANNEL = "messages_2"
+    private const val CHANNEL_BEFORE = "messages" // until 0.8.1, without vibration, which Android never changes afterwards
+    private val BUZZ = longArrayOf(0, 250, 150, 250)
     private const val NOTIFICATION = 2
 
     fun arrived(context: Context, push: CallPush.Mail, rules: CallRules) {
@@ -28,9 +30,7 @@ object Mail {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_HIGH),
-        )
+        createChannel(context)
         val open = PendingIntent.getActivity(
             context, from.hashCode(),
             FamilyStore(context).sign(Intent(context, MainActivity::class.java))
@@ -52,6 +52,20 @@ object Mail {
                 .setAutoCancel(true)
                 .build(),
         )
+    }
+
+    private fun createChannel(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        // Whoever has switched messages off or down does not get them back by an update.
+        val before = manager.getNotificationChannel(CHANNEL_BEFORE)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.channel_messages), before?.importance ?: NotificationManager.IMPORTANCE_HIGH).apply {
+                before?.let { setSound(it.sound, it.audioAttributes) }
+                enableVibration(true)
+                vibrationPattern = BUZZ
+            },
+        )
+        if (before != null) manager.deleteNotificationChannel(CHANNEL_BEFORE)
     }
 
     /** The page is on the screen now and shows what is new. */
