@@ -1,5 +1,8 @@
 # CADS-webconference-android
 
+**The app the family uses is [`android/family`](android/family/README.md)** (Familienruf), a WebView app around the web
+client. `rust-core` and `android/app`, which the rest of this page describes, are an unfinished native prototype.
+
 Native Android port of [CADS-webconference-demo](https://github.com/scimbe/CADS-webconference-demo) —
 real Noise_IK/CADS-Tunnel Agent-Fabric video calling, native Rust core via UniFFI instead of a WebView.
 

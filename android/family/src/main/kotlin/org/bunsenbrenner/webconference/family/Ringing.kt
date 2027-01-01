@@ -55,6 +55,7 @@ data class RingingCall(val id: String, val channel: String?, val name: String, v
 /** The open web page, as far as ringing is concerned. Implemented by [MainActivity]. */
 interface CallPage {
     fun send(message: JSONObject)
+    fun sendDevice(token: String)
     fun click(buttonId: String)
     fun leaveCall()
     fun showOverLockScreen()

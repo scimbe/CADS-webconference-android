@@ -11,8 +11,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Receives the bridge's wake-ups, also while the app is closed. A changed device token needs no handling here: the
- * web page registers the current one on every load.
+ * Receives the bridge's wake-ups, also while the app is closed. A page that is open hears of a changed device token at
+ * once, any other registers the current one when it loads.
  */
 class CallPushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
@@ -37,6 +37,10 @@ class CallPushService : FirebaseMessagingService() {
         }
         done.await(8, TimeUnit.SECONDS)
         if (CallPush.cameBadly(push, ageMs, message.priority, message.originalPriority)) reportLate(store, push, ageMs, message)
+    }
+
+    override fun onNewToken(token: String) {
+        Handler(Looper.getMainLooper()).post { Ringing.page?.sendDevice(token) }
     }
 
     /** Once a day at most: enough to see that Android or the maker of the phone holds this app back. */

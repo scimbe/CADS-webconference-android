@@ -17,7 +17,8 @@ unlocked. Until then calls do not ring.
 `./release.sh <folder>` runs the tests, builds the signed app and writes it with its `latest.json` into the folder the web
 server offers as `/app/`. The app looks there when it is opened (at most every 15 minutes), on "Check for updates" in the
 menu, and every six hours over Wi-Fi (`UpdateJob`, never asks). It checks the SHA-256 and lets
-Android install it, never during a call; Android refuses anything not signed with the same key. Raise `versionCode` for every release.
+Android install it, never during a call; Android refuses anything not signed with the same key. Raise `versionCode` for every
+release: `release.sh` refuses a number that is not higher than the one in the folder's `latest.json`.
 
 The key is in `~/.config/familienruf/` (`familienruf-release.p12`, `signing.properties`), not in git. Back it up: without
 it nobody can be updated any more, everybody would have to uninstall and sign in again.
@@ -25,6 +26,28 @@ it nobody can be updated any more, everybody would have to uninstall and sign in
 The first update asks for permission to install. A tablet that must never ask gets the first version with
 `adb install -i org.bunsenbrenner.webconference.family <apk>` (Android 12 or newer).
 If Android wants a yes in kids' mode all the same, the app reports it and asks as soon as a grown-up leaves kids' mode with the PIN.
+
+### Updating old installations
+
+From 0.5.0 on, opening the app is enough. 0.4.0 and older had no release key, so Android will probably refuse the update.
+Then, in this order:
+
+1. **First pair another device of the same account.** Uninstalling deletes the keys and chats on this one.
+2. Only after that uninstall the app, install the new one and pair it again.
+
+## Setting up a phone
+
+- A device pass ends after 90 days without opening the app. After that the device does not ring until somebody signs in again.
+
+The following comes from the makers' documentation and press reports and has not been tried here:
+
+- On every phone, switch off Android's pausing of unused apps for Familienruf (in the app's settings page). Otherwise Android
+  takes away its permissions, and with them the calls, after some months without use.
+- Samsung: Auto Blocker (Settings, Security and privacy) can refuse the installation. The phone's owner decides about
+  switching it off, and switches it on again afterwards.
+- Before a family device gets Android 17, `targetSdk` must go to 35, in a release of its own. Otherwise every update asks.
+- Google's developer verification in 2027: the owner of the project checks the current state and registers the package name
+  and the key.
 
 ## Kids' mode with the tablet's own home page
 

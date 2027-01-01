@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity(), CallPage {
     private val giveUpConnecting = Runnable { stopConnecting() }
     private val tryAgain = Runnable { if (loadFailed && !isDestroyed) loadStart() }
     private var toPage: JavaScriptReplyProxy? = null
+    private val deviceToken = DeviceToken()
     private var pageHasLayers = false
     /** What the tablet's home page asked for and the web page has not taken over yet. */
     private var wanted: JSONObject? = null
@@ -227,6 +228,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         OngoingCall.sync(this, visible)
         Mail.seen(this)
         sendApp() // somebody may be back from the settings
+        if (deviceToken.missing) sendDevice()
         Updates.look(this) { found, file -> update = found to file; offerUpdate(found) }
     }
 
@@ -363,6 +365,10 @@ class MainActivity : AppCompatActivity(), CallPage {
         toPage?.let { runCatching { it.postMessage(message.toString()) } }
     }
 
+    override fun sendDevice(token: String) {
+        deviceToken.message(token) { store.pushKey }?.let(::send)
+    }
+
     override fun click(buttonId: String) = web.evaluateJavascript("document.getElementById('$buttonId').click()", null)
 
     override fun leaveCall() {
@@ -458,6 +464,7 @@ class MainActivity : AppCompatActivity(), CallPage {
                 "hello" -> {
                     toPage = reply
                     sendApp()
+                    deviceToken.hello()
                     sendDevice()
                     if (store.missed.isNotEmpty()) send(Missed.message(store))
                     Reports.send()
@@ -493,6 +500,7 @@ class MainActivity : AppCompatActivity(), CallPage {
                     leaveForHome(data.optString("result").ifEmpty { null })
                 }
                 "signed-out" -> {
+                    deviceToken.stop()
                     store.forgetAccount()
                     Missed.forget(this)
                     // The page cannot delete the device pass, and without a network the bridge has not revoked it.
@@ -544,11 +552,10 @@ class MainActivity : AppCompatActivity(), CallPage {
     /** False in a build without google-services.json; calls then only ring while the app is running. */
     private fun hasPush() = FirebaseApp.getApps(this).isNotEmpty()
 
+    /** Can fail without a network, and the listener ends with onStop: then [onStart] tries again. */
     private fun sendDevice() {
         if (!hasPush()) return
-        FirebaseMessaging.getInstance().token.addOnSuccessListener(this) { token ->
-            send(JSONObject().put("type", "device").put("token", token).put("key", store.pushKey))
-        }
+        FirebaseMessaging.getInstance().token.addOnSuccessListener(this) { sendDevice(it) }
     }
 
     private fun createConnectingView() = TextView(this).apply {
@@ -608,6 +615,7 @@ class MainActivity : AppCompatActivity(), CallPage {
             loadFailed = serverFailed
             loadSince = SystemClock.elapsedRealtime()
             toPage = null
+            deviceToken.stop()
             pageHasLayers = false
             pageBusy = false
             Ringing.pageLeft(this@MainActivity)

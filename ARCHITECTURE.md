@@ -1,5 +1,7 @@
 # CADS-webconference-android — Architecture
 
+This describes the unfinished native prototype; the app the family uses is [`android/family`](android/family/README.md), a WebView app.
+
 Native Android port of [`scimbe/CADS-webconference-demo`](https://github.com/scimbe/CADS-webconference-demo),
 which runs `ct-agent-wasm` (a WASM build of [`scimbe/ct-agent`](https://github.com/scimbe/ct-agent)) in-browser to
 join a CADS-Tunnel Agent-Fabric channel: Noise_IK handshake, encrypted WebRTC signaling, real `RTCPeerConnection`.
