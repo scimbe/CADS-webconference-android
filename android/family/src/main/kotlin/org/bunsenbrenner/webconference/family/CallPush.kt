@@ -70,6 +70,8 @@ class CallRules(json: String?) {
     private val photos = HashMap<String, String>()
     /** Tag of a group to whether it may notify: not if it is muted, or not allowed on a child's tablet. */
     private val groups = HashMap<String, Boolean>()
+    /** Whose messages come up large on a child's tablet, see [Cards]. */
+    private val cards = HashSet<String>()
     private var onlyContacts = false
     /** Kids' mode, see [KidTablet]. */
     var kid = false
@@ -82,6 +84,7 @@ class CallRules(json: String?) {
                 contacts.getJSONObject(i).let {
                     val email = it.getString("email").lowercase()
                     names[email] = it.optString("name")
+                    if (it.optBoolean("card")) cards += email
                     it.optString("photo").takeIf(String::isNotEmpty)?.let { photo -> photos[email] = photo }
                 }
             }
@@ -96,6 +99,8 @@ class CallRules(json: String?) {
 
     /** A group this device has not heard of yet may be new. A child only hears of groups a grown-up has allowed. */
     fun mayTell(push: CallPush.Mail) = mayRing(push.from) && (push.tag == null || groups[push.tag] ?: !kid)
+
+    fun getsCard(push: CallPush.Mail) = kid && push.from.lowercase() in cards && mayTell(push)
 
     fun nameOf(email: String) = names[email.lowercase()].orEmpty().ifBlank { email }
 

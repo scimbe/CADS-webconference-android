@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity(), CallPage {
     private lateinit var connecting: TextView
     private lateinit var store: FamilyStore
     private lateinit var saving: Saving
+    private lateinit var speaker: Speaker
     private val timer = Handler(Looper.getMainLooper())
     private val giveUpConnecting = Runnable { stopConnecting() }
     private val tryAgain = Runnable { if (loadFailed && !isDestroyed) loadStart() }
@@ -71,9 +72,11 @@ class MainActivity : AppCompatActivity(), CallPage {
     /** What the tablet's home page asked for and the web page has not taken over yet. */
     private var wanted: JSONObject? = null
     @Volatile private var shared: Shared? = null
-    private val giveUpWanted = Runnable { if (wanted != null) leaveForHome("unanswered") }
+    private val giveUpWanted = Runnable { giveUp() }
     /** Kids' mode: something else was on the screen before and comes back when this is over. */
     private var returnHome = false
+    /** It is on the screen only to show a card, see [Cards]. */
+    private var forCard = false
     private var update: Pair<Update, File>? = null
     private var visible = false
     /** The page calls somebody, uses the camera or plays a film, see [WATCH_BUSY]. */
@@ -101,6 +104,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         super.onCreate(savedInstanceState)
         store = FamilyStore(this)
         saving = Saving(contentResolver)
+        speaker = Speaker(this)
         if (!Ringing.rings) KidRing.restore(this)
         web = createWebView()
         offline = createOfflineView()
@@ -163,6 +167,12 @@ class MainActivity : AppCompatActivity(), CallPage {
             }
             null -> {
                 if (intent.getBooleanExtra(Ringing.FROM_ELSEWHERE, false)) returnHome = store.rules.kid
+                if (intent.getBooleanExtra(Cards.SHOW, false) && store.signed(intent)) {
+                    if (!store.rules.kid || !Ringing.quiet || visible) return // the page shows it itself
+                    returnHome = true
+                    forCard = true
+                    want(JSONObject().put("type", "open").put("what", CARD))
+                }
                 intent.getStringExtra(Mail.FROM)?.takeIf { store.signed(intent) }?.let {
                     if (Ringing.inCall) return
                     returnHome = store.rules.kid
@@ -178,6 +188,7 @@ class MainActivity : AppCompatActivity(), CallPage {
         if (intent.action == KidTablet.MIRROR) message.put("what", "mirror")
         else message.put("what", "call").put("contact", intent.getStringExtra(KidTablet.CONTACT).orEmpty())
         returnHome = true
+        forCard = false
         // At once: the page may take a while to load, and the home page would take that for a failure.
         KidTablet.page = if (intent.action == KidTablet.MIRROR) "mirror" else "calling"
         KidTablet.changed(this)
@@ -211,14 +222,23 @@ class MainActivity : AppCompatActivity(), CallPage {
         if (Ringing.answered == null) connecting.visibility = TextView.GONE
     }
 
+    /** A card that could not be shown is nothing the home page was waiting for. */
+    private fun giveUp() {
+        val what = wanted?.optString("what") ?: return
+        leaveForHome(if (what == CARD) null else "unanswered")
+    }
+
     private fun leaveForHome(result: String?) {
         wantedDone()
+        if (forCard) Cards.left(this)
+        forCard = false
         KidTablet.page = "idle"
         KidTablet.changed(this, result)
         if (!returnHome) return
         returnHome = false
         overLockScreen(false)
         moveTaskToBack(true)
+        if (store.cardWaits) Cards.lookSoon(this) // came during a call or the mirror
     }
 
     override fun onStart() {
@@ -265,6 +285,7 @@ class MainActivity : AppCompatActivity(), CallPage {
     override fun onStop() {
         super.onStop()
         visible = false
+        speaker.close()
         Ringing.pageVisible(this, false)
         if (!Ringing.inCall) send(JSONObject().put("type", "background")) // the mirror's camera goes off
         timer.postDelayed({ if (!visible) installUnseen() }, INSTALL_DELAY_MS)
@@ -481,6 +502,9 @@ class MainActivity : AppCompatActivity(), CallPage {
                     if (wasKid && !store.rules.kid && store.updateNeedsYes > Updates.installed(this)) lookNow()
                     if (data.optBoolean("kid")) askForOverlay() else { KidTablet.page = "idle"; keepAwake() }
                 }
+                "cards" -> Cards.waiting(applicationContext, data.optBoolean("waiting"))
+                "can-speak" -> speaker.ask { send(JSONObject().put("type", "can-speak")) }
+                "speak" -> speaker.say(data.optString("text"))
                 "call-gone" -> { wantedDone(); stopConnecting() }
                 "opened" -> wantedDone()
                 "share-taken" -> shared = null
@@ -649,7 +673,7 @@ class MainActivity : AppCompatActivity(), CallPage {
             timer.removeCallbacks(tryAgain)
             timer.postDelayed(tryAgain, TRY_AGAIN_MS)
             offline.visibility = LinearLayout.VISIBLE
-            if (wanted != null) leaveForHome("unanswered")
+            giveUp()
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -695,6 +719,7 @@ class MainActivity : AppCompatActivity(), CallPage {
     }
 
     private companion object {
+        const val CARD = "card"
         const val CONNECT_TIMEOUT_MS = 60_000L
         const val OPEN_TIMEOUT_MS = 20_000L
         const val ASK_AGAIN_MS = 24 * 3600 * 1000L

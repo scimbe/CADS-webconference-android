@@ -20,8 +20,11 @@ object Mail {
     private const val NOTIFICATION = 2
 
     fun arrived(context: Context, push: CallPush.Mail, rules: CallRules) {
-        val from = push.from
         if (Ringing.pageVisible || !rules.mayTell(push)) return // the page on the screen shows it itself
+        Cards.arrived(context, push, rules) { tell(context, push.from, rules) }
+    }
+
+    private fun tell(context: Context, from: String, rules: CallRules) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return

@@ -24,6 +24,13 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- Speaker.kt: to find the device's voices -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:name=".FamilyApp"
         android:allowBackup="false"
@@ -75,6 +82,12 @@
 
         <receiver android:name=".DeclineReceiver" android:exported="false" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <!-- From the tablet's home page, see Cards.kt -->
+        <receiver android:name=".CardReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="org.bunsenbrenner.webconference.family.CARD_FITS" />
+            </intent-filter>
+        </receiver>
 
         <service android:name=".UpdateJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".OngoingCall" android:exported="false" android:foregroundServiceType="camera|microphone" />

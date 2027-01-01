@@ -41,6 +41,18 @@ class CallPushTest {
         assertTrue("damaged groups change nothing else", CallRules("""{"kid":true,"groups":[1]}""").run { kid && mayTell(CallPush.Mail("oma@example.com")) })
     }
 
+    @Test fun onlyMamaAndPapaGetACardAndOnlyOnAChildsTablet() {
+        fun card(from: String, kid: Boolean = true, tag: String? = null) = CallRules(
+            """{"contacts":[{"email":"Mama@example.com","card":true},{"email":"oma@example.com"}],"onlyContacts":true,"kid":$kid,"groups":{"$TAG":true}}""",
+        ).getsCard(CallPush.Mail(from, tag))
+        assertTrue(card("mama@example.com"))
+        assertTrue("in a group a grown-up has allowed", card("mama@example.com", tag = TAG))
+        assertFalse("in any other group", card("mama@example.com", tag = "f".repeat(32)))
+        assertFalse(card("oma@example.com"))
+        assertFalse(card("stranger@example.com"))
+        assertFalse("a grown-up's phone", card("mama@example.com", kid = false))
+    }
+
     @Test fun tellsMissedCallsFromEndedOnes() {
         assertEquals(
             CallPush.Over("id-1", "mama@example.com", 1767200000000),

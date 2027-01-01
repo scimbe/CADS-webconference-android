@@ -73,6 +73,11 @@ class FamilyStore(context: Context) {
         get() = prefs.getLong("pushLateReported", 0)
         set(value) = prefs.edit().putLong("pushLateReported", value).apply()
 
+    /** Kids' mode: something from Mama or Papa has not been shown yet, see [Cards]. */
+    var cardWaits: Boolean
+        get() = prefs.getBoolean("cardWaits", false)
+        set(value) = prefs.edit().putBoolean("cardWaits", value).apply()
+
     /** Alarm volume from before the ringing, see [KidRing]; -1: nothing to put back. */
     var volumeBefore: Int
         get() = prefs.getInt("volumeBefore", -1)
@@ -84,7 +89,7 @@ class FamilyStore(context: Context) {
         set(value) = prefs.edit().putString("loginSecret", value).apply()
 
     /** On sign-out: the next account gets a new key, so late pushes for this one can no longer be read. */
-    fun forgetAccount() = prefs.edit().remove("key").remove("rules").remove("missed").apply()
+    fun forgetAccount() = prefs.edit().remove("key").remove("rules").remove("missed").remove("cardWaits").apply()
 
     private companion object { const val OWN = "own" }
 }
