@@ -18,11 +18,14 @@ object Mail {
     const val FROM = "mailFrom"
     private const val CHANNEL = "messages_2"
     private const val CHANNEL_BEFORE = "messages" // until 0.8.1, without vibration, which Android never changes afterwards
-    private val BUZZ = longArrayOf(0, 250, 150, 250)
     private const val NOTIFICATION = 2
 
     fun arrived(context: Context, push: CallPush.Mail, rules: CallRules) {
-        if (Ringing.pageVisible || !rules.mayTell(push)) return // the page on the screen shows it itself
+        if (!rules.mayTell(push)) return
+        if (Ringing.pageVisible) { // the page on the screen shows it itself
+            if (!Ringing.inCall && buzzes(context)) Buzz.message(context)
+            return
+        }
         Cards.arrived(context, push, rules) { tell(context, push.from, rules) }
     }
 
@@ -52,6 +55,15 @@ object Mail {
                 .setAutoCancel(true)
                 .build(),
         )
+        if (buzzes(context)) Buzz.message(context)
+    }
+
+    /** Not if somebody has switched off messages, or their vibration, in Android's settings. */
+    fun buzzes(context: Context): Boolean {
+        createChannel(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(CHANNEL) ?: return false
+        return manager.areNotificationsEnabled() && channel.importance >= NotificationManager.IMPORTANCE_DEFAULT && channel.shouldVibrate()
     }
 
     private fun createChannel(context: Context) {
@@ -62,7 +74,7 @@ object Mail {
             NotificationChannel(CHANNEL, context.getString(R.string.channel_messages), before?.importance ?: NotificationManager.IMPORTANCE_HIGH).apply {
                 before?.let { setSound(it.sound, it.audioAttributes) }
                 enableVibration(true)
-                vibrationPattern = BUZZ
+                vibrationPattern = Buzz.MESSAGE
             },
         )
         if (before != null) manager.deleteNotificationChannel(CHANNEL_BEFORE)

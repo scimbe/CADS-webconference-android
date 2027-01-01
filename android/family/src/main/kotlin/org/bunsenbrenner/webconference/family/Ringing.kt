@@ -261,7 +261,7 @@ object Ringing {
     private fun silence(context: Context) {
         player?.run { runCatching { stop() }; release() }
         player = null
-        Buzz.stop(context)
+        if (shown == null) Buzz.stop(context) // a page that loads again does not end a call that only a push has announced
         if (shown == null) KidRing.restore(context)
     }
 

@@ -512,6 +512,11 @@ class MainActivity : AppCompatActivity(), CallPage {
                 "call-over" -> callOver()
                 "missed-seen" -> Missed.seen(this, data.optString("from"))
                 "check-update" -> lookNow()
+                "test-buzz" -> {
+                    val held = Buzz.heldBy(this) ?: if (Mail.buzzes(this)) null else "messages"
+                    Buzz.message(this)
+                    send(JSONObject().put("type", "buzz").put("why", held ?: "ok"))
+                }
                 "open-settings" -> when (data.optString("what")) {
                     "app" -> openFirst(appSettings())
                     "notifications" -> openFirst(notificationSettings(), appSettings())
@@ -539,7 +544,7 @@ class MainActivity : AppCompatActivity(), CallPage {
 
     private fun sendApp() = send(
         JSONObject().put("type", "app").put("version", Reports.versionName(this)).put("save", Saving.possible)
-            .put("notify", Ringing.mayShow(this)).put("settings", true),
+            .put("notify", Ringing.mayShow(this)).put("settings", true).put("buzz", true),
     )
 
     private fun saved(ok: Boolean) = send(JSONObject().put("type", "saved").put("ok", ok))
