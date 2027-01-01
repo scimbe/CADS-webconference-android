@@ -82,6 +82,8 @@ class CallPushTest {
         assertTrue("downgraded", CallPush.cameBadly(call, 800, normal, high))
         assertTrue("downgraded", CallPush.cameBadly(mail, 800, normal, high))
         assertTrue("late", CallPush.cameBadly(call, 10_001, high, high))
+        assertFalse(CallPush.cameBadly(mail, 5_000, high, high))
+        assertTrue("late", CallPush.cameBadly(mail, 120_000, high, high))
         assertFalse("a phone that was off gets its messages late", CallPush.cameBadly(mail, 3_600_000, high, high))
         assertFalse("sent that way", CallPush.cameBadly(CallPush.Over("id-1"), 30_000, normal, normal))
         assertFalse("Android did not say", CallPush.cameBadly(call, 800, 0, high))

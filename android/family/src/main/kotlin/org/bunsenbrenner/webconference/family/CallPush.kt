@@ -21,6 +21,7 @@ sealed interface CallPush {
         private const val CALL_LIFETIME_MS = 60_000L
         private const val TIME_TO_JOIN_MS = 10_000L
         private const val LATE_MS = 10_000L
+        private val MAIL_LATE_MS = 30_000L..20 * 60_000L // later than that, the phone was off or without a network
         private const val PRIORITY_HIGH = 1
         private const val PRIORITY_NORMAL = 2
 
@@ -44,12 +45,13 @@ sealed interface CallPush {
         }.getOrNull()
 
         /**
-         * Whether a push came worse than the bridge sent it: with less priority, or a call later than it should. The
+         * Whether a push came worse than the bridge sent it: with less priority, or later than it should. The
          * priorities are those of RemoteMessage. An impossible age says nothing, see [ringMillis].
          */
         fun cameBadly(push: CallPush, ageMs: Long, priority: Int, original: Int): Boolean =
             (original == PRIORITY_HIGH && priority == PRIORITY_NORMAL) ||
-                (push is Incoming && ageMs in LATE_MS + 1..CALL_LIFETIME_MS)
+                (push is Incoming && ageMs in LATE_MS + 1..CALL_LIFETIME_MS) ||
+                (push is Mail && ageMs in MAIL_LATE_MS)
 
         /**
          * How long to ring for a push of the given age. The bridge drops a call after 60 s, and answering takes a few
