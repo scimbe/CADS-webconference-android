@@ -3,14 +3,13 @@ package org.bunsenbrenner.webconference.family
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
 
 /**
  * A ringing phone vibrates until somebody answers. The notification's own vibration is not enough: it is missing while
- * the app is on the screen, and on many phones "vibrate while ringing" is off. Silent stays silent.
+ * the app is on the screen, and on many phones "vibrate while ringing" is off. It also does so on a silent phone.
  */
 object Buzz {
     private const val ON_MS = 700L
@@ -31,15 +30,10 @@ object Buzz {
         context.getSystemService(Vibrator::class.java)?.hasVibrator() != true -> "none"
         // Android's main switch. Not every version lets an app read it.
         runCatching { Settings.System.getInt(context.contentResolver, "vibrate_on", 1) }.getOrDefault(1) == 0 -> "off"
-        // The owner's wish: this app comes before "do not disturb". Only total silence stops alarms as well. Asked before
-        // the ringer, which can be reported as silent just because of it.
-        disturb(context) == NotificationManager.INTERRUPTION_FILTER_NONE -> "dnd"
-        disturb(context) > NotificationManager.INTERRUPTION_FILTER_ALL -> null
-        context.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_SILENT -> "silent"
+        // The owner's wish: this app comes before "do not disturb" and a phone set to silent. Total silence stops alarms too.
+        context.getSystemService(NotificationManager::class.java).currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE -> "dnd"
         else -> null
     }
-
-    private fun disturb(context: Context) = context.getSystemService(NotificationManager::class.java).currentInterruptionFilter
 
     @Suppress("DEPRECATION") // the replacements need Android 12 and 13
     private fun vibrate(context: Context, timings: LongArray) {
