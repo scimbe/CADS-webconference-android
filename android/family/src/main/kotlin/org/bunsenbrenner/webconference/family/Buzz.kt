@@ -31,12 +31,15 @@ object Buzz {
         context.getSystemService(Vibrator::class.java)?.hasVibrator() != true -> "none"
         // Android's main switch. Not every version lets an app read it.
         runCatching { Settings.System.getInt(context.contentResolver, "vibrate_on", 1) }.getOrDefault(1) == 0 -> "off"
+        // The owner's wish: this app comes before "do not disturb". Only total silence stops alarms as well. Asked before
+        // the ringer, which can be reported as silent just because of it.
+        disturb(context) == NotificationManager.INTERRUPTION_FILTER_NONE -> "dnd"
+        disturb(context) > NotificationManager.INTERRUPTION_FILTER_ALL -> null
         context.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_SILENT -> "silent"
-        context.getSystemService(NotificationManager::class.java).currentInterruptionFilter.let {
-            it != NotificationManager.INTERRUPTION_FILTER_ALL && it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
-        } -> "dnd"
         else -> null
     }
+
+    private fun disturb(context: Context) = context.getSystemService(NotificationManager::class.java).currentInterruptionFilter
 
     @Suppress("DEPRECATION") // the replacements need Android 12 and 13
     private fun vibrate(context: Context, timings: LongArray) {
