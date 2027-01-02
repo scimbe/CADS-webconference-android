@@ -47,6 +47,15 @@ object Updates {
     /** Set while somebody has just agreed to an update, so that Android's own question may come up. */
     var askUser: ((Intent) -> Unit)? = null
 
+    /** Set together with [askUser]: Android has refused the version somebody is waiting for. */
+    var refused: (() -> Unit)? = null
+
+    /** The latest try. Giving up an older one brings an answer too, which must not end the question for this one. */
+    private var session = -1
+    fun isLatest(id: Int) = session == -1 || id == session // -1: this process was started only for the answer
+
+    fun done() { installing = false; askUser = null; refused = null }
+
     private var busy = false
     private val waiting = mutableListOf<Pair<(String) -> Unit, (Update, File) -> Unit>>()
     /** Android has a version to install and has not answered yet. A second silent try would throw the first away. */
@@ -150,6 +159,7 @@ object Updates {
             params.setSize(file.length())
             if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             val id = installer.createSession(params)
+            session = id
             installer.openSession(id).use { session ->
                 session.openWrite("app", 0, file.length()).use { to ->
                     file.inputStream().use { it.copyTo(to) }
@@ -159,7 +169,12 @@ object Updates {
                 val answer = PendingIntent.getBroadcast(app, id, Intent(app, UpdateReceiver::class.java).putExtra(UpdateReceiver.VERSION, update.versionCode), flags)
                 session.commit(answer.intentSender)
             }
-        }.onFailure { installing = false; Log.w(TAG, "update not installed", it); report(app, update.versionCode, it.toString()) }
+        }.onFailure {
+            Log.w(TAG, "update not installed", it)
+            report(app, update.versionCode, it.toString())
+            refused?.invoke()
+            done()
+        }
     }
 }
 
@@ -174,7 +189,7 @@ private fun report(context: Context, version: Int, what: String) {
 class UpdateReceiver : BroadcastReceiver() {
     @Suppress("DEPRECATION")
     override fun onReceive(context: Context, intent: Intent) {
-        Updates.installing = false
+        if (!Updates.isLatest(intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))) return
         val version = intent.getIntExtra(VERSION, 0)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -187,9 +202,15 @@ class UpdateReceiver : BroadcastReceiver() {
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
             val why = "refused ($status): ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}"
             Log.w("Updates", why)
-            if (status != PackageInstaller.STATUS_FAILURE_ABORTED) report(context, version, why) // that one is somebody's no
+            if (status != PackageInstaller.STATUS_FAILURE_ABORTED) { // that one is somebody's no
+                report(context, version, why)
+                Updates.refused?.invoke()
+            }
+            Updates.done()
+            return
         }
-        Updates.askUser = null
+        Updates.installing = false
+        Updates.askUser = null // [Updates.refused] stays: Android can still refuse after a yes
     }
 
     companion object { const val VERSION = "version" }

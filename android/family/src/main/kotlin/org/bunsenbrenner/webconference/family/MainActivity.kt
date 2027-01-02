@@ -249,28 +249,39 @@ class MainActivity : AppCompatActivity(), CallPage {
         Mail.seen(this)
         sendApp() // somebody may be back from the settings
         if (deviceToken.missing) sendDevice()
+        androidAsks?.let { androidAsks = null; startActivity(it); return }
         Updates.look(this) { found, file -> update = found to file; offerUpdate(found) }
     }
+
+    /** Android's question about an update that came while this was not on the screen. */
+    private var androidAsks: Intent? = null
 
     private val idle get() = Ringing.quiet && wanted == null
 
     /** Grown-ups are asked. In kids' mode it waits until nobody is looking, see [onStop]. */
     private fun offerUpdate(found: Update, asked: Boolean = false) {
         if (store.rules.kid && !asked) { if (!visible) installUnseen(); return }
-        if (!visible || !idle || isFinishing || updateQuestion?.isShowing == true) return
+        if (asked && Ringing.inCall) { sendUpdate("later"); return }
+        if (!visible || (!asked && !idle) || isFinishing || updateQuestion?.isShowing == true) return
         if (!asked && System.currentTimeMillis() - store.updateDeclined in 0 until ASK_AGAIN_MS) return
         updateQuestion = AlertDialog.Builder(this)
             .setMessage(getString(R.string.update_ready, found.versionName))
             .setPositiveButton(R.string.update_now) { _, _ ->
                 val (version, file) = update ?: return@setPositiveButton
-                Updates.askUser = { question -> if (visible) startActivity(question) }
+                Updates.askUser = { question -> if (visible) startActivity(question) else androidAsks = question }
+                Updates.refused = {
+                    sendUpdate("refused")
+                    Toast.makeText(applicationContext, R.string.update_refused, Toast.LENGTH_LONG).show()
+                }
                 Updates.install(this, version, file)
             }
             .setNegativeButton(R.string.not_now) { _, _ -> store.updateDeclined = System.currentTimeMillis() }
             .show()
     }
 
-    private fun lookNow() = Updates.look(this, now = true, say = { send(JSONObject().put("type", "update").put("state", it)) }) { found, file ->
+    private fun sendUpdate(state: String) = send(JSONObject().put("type", "update").put("state", state))
+
+    private fun lookNow() = Updates.look(this, now = true, say = ::sendUpdate) { found, file ->
         update = found to file
         offerUpdate(found, asked = true)
     }
